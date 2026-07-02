@@ -1,0 +1,991 @@
+// Excel标注处理工具 - 前端交互
+
+let sessionId = null;
+let uploadedFiles = [];
+let currentPreviewFile = null;
+// 缓存已预览的文件数据 { filename: { columns, data, preview_rows, total_rows } }
+let previewCache = {};
+let operations = [];
+let resultData = null;
+let codeData = null;
+
+$(document).ready(function() {
+    bindEvents();
+    // 延迟加载操作列表，确保页面完全渲染
+    setTimeout(function() {
+        loadOperations();
+    }, 100);
+});
+
+function bindEvents() {
+    // 上传文件按钮
+    $('#btn-upload').off('click').on('click', uploadFiles);
+
+    // 文件选择变化
+    $('#file-input').on('change', function() {
+        $('#btn-upload').prop('disabled', this.files.length === 0);
+    });
+
+    // 操作类型选择变化
+    $('#operation-type').on('change', function() {
+        const opType = $(this).val();
+        if (opType) {
+            showOperationConfig(opType);
+        } else {
+            $('#operation-config').hide();
+        }
+    });
+
+    // 添加操作按钮
+    $('#btn-add-operation').off('click').on('click', addOperation);
+
+    // 开始处理按钮
+    $('#btn-process').off('click').on('click', processFiles);
+
+    // 下载结果按钮
+    $('#btn-download-result').off('click').on('click', downloadResult);
+
+    // 下载代码按钮
+    $('#btn-download-code').off('click').on('click', downloadCode);
+
+    // 重新开始按钮
+    $('#btn-reset').off('click').on('click', resetPage);
+}
+
+function loadOperations() {
+    $.ajax({
+        url: '/get_operations',
+        type: 'GET',
+        success: function(response) {
+            if (response.operations) {
+                const select = $('#operation-type');
+                select.empty();
+                select.append('<option value="">-- 请选择操作类型 --</option>');
+                response.operations.forEach(function(op) {
+                    select.append('<option value="' + op.type + '">' + op.name + '</option>');
+                });
+            }
+        },
+        error: function(xhr, status, error) {
+            console.error('加载操作类型失败:', error);
+            alert('加载操作类型失败，请刷新页面重试');
+        }
+    });
+}
+
+function getColumnOptions() {
+    if (!currentPreviewFile) return '';
+    const fileInfo = uploadedFiles.find(function(f) { return f.filename === currentPreviewFile; });
+    if (!fileInfo) return '';
+    let options = '';
+    fileInfo.columns.forEach(function(col) {
+        options += '<option value="' + col + '">' + col + '</option>';
+    });
+    return options;
+}
+
+// 获取累积列列表：原始列 + 前序操作新增的列
+// 这样后序操作可以引用前面操作产生的新列，实现嵌套
+function getAccumulatedColumns() {
+    if (!currentPreviewFile) return [];
+    const fileInfo = uploadedFiles.find(function(f) { return f.filename === currentPreviewFile; });
+    if (!fileInfo) return [];
+    let cols = fileInfo.columns.slice(); // 复制原始列
+
+    // 遍历已添加的操作，累积新增/重命名的列
+    operations.forEach(function(op) {
+        if (op.type === 'calculate_column') {
+            // 计算新列：新增列
+            const newCol = op.new_column;
+            if (newCol && cols.indexOf(newCol) === -1) {
+                cols.push(newCol);
+            }
+        } else if (op.type === 'rename_column') {
+            // 重命名列：移除旧名，加入新名
+            const idx = cols.indexOf(op.column);
+            if (idx !== -1) cols[idx] = op.new_name;
+            else if (cols.indexOf(op.new_name) === -1) cols.push(op.new_name);
+        } else if (op.type === 'delete_column') {
+            // 删除列：移除
+            if (op.columns) {
+                op.columns.forEach(function(c) {
+                    const idx = cols.indexOf(c);
+                    if (idx !== -1) cols.splice(idx, 1);
+                });
+            }
+        } else if (op.type === 'group_by') {
+            // 分组聚合：结果列 = 分组列 + 聚合新列名
+            cols = [];
+            if (op.group_columns) {
+                op.group_columns.forEach(function(c) { if (cols.indexOf(c) === -1) cols.push(c); });
+            }
+            if (op.agg_config) {
+                op.agg_config.forEach(function(ac) {
+                    const newName = ac.new_name || (ac.column + '_' + ac.function);
+                    if (cols.indexOf(newName) === -1) cols.push(newName);
+                });
+            }
+        } else if (op.type === 'merge_files') {
+            // 合并文件：保留现有列 + 第二个文件的列
+            const f2 = uploadedFiles.find(function(f) { return f.filename === op.second_file; });
+            if (f2) {
+                f2.columns.forEach(function(c) { if (cols.indexOf(c) === -1) cols.push(c); });
+            }
+        } else if (op.type === 'modify_column') {
+            // 修改列值：列名不变
+        }
+    });
+    return cols;
+}
+
+// 生成支持手动输入的列选择控件（datalist）
+// id: 控件id, allowManual: 是否允许手动输入
+function getColumnInput(id, allowManual) {
+    const cols = getAccumulatedColumns();
+    if (allowManual) {
+        // 用 input + datalist，既能选又能手动输入（支持前序操作产生的新列）
+        let html = '<input type="text" class="form-control" id="' + id + '" list="' + id + '-list" placeholder="选择或输入列名">';
+        html += '<datalist id="' + id + '-list">';
+        cols.forEach(function(col) {
+            html += '<option value="' + col + '">' + col + '</option>';
+        });
+        html += '</datalist>';
+        html += '<small class="text-muted">可直接输入前序操作产生的新列名</small>';
+        return html;
+    } else {
+        let html = '<select class="form-select" id="' + id + '"><option value="">-- 请选择 --</option>';
+        cols.forEach(function(col) {
+            html += '<option value="' + col + '">' + col + '</option>';
+        });
+        html += '</select>';
+        return html;
+    }
+}
+
+function getColumnButtons() {
+    // 使用累积列（包含前序操作产生的新列）
+    const cols = getAccumulatedColumns();
+    if (cols.length === 0) return '';
+    let html = '<div class="d-flex flex-wrap gap-2">';
+    cols.forEach(function(col) {
+        // 中文列名或包含特殊字符的列名需要反引号
+        const isChinese = /[\u4e00-\u9fa5]/.test(col);
+        const isSpecial = /[^a-zA-Z0-9_]/.test(col);
+        const displayName = (isChinese || isSpecial) ? '`' + col + '`' : col;
+        html += '<button type="button" class="btn btn-sm btn-outline-primary column-btn" data-col="' + col + '">';
+        html += displayName;
+        html += '</button>';
+    });
+    html += '</div>';
+    html += '<small class="text-muted d-block mt-1">点击列名按钮可自动插入到公式中（含前序操作产生的新列）</small>';
+    return html;
+}
+
+function getFileOptions() {
+    let options = '';
+    uploadedFiles.forEach(function(f) {
+        options += '<option value="' + f.filename + '">' + f.original_name + '</option>';
+    });
+    return options;
+}
+
+function showOperationConfig(opType) {
+    const container = $('#operation-config');
+    container.empty();
+
+    let configHtml = '';
+
+    switch(opType) {
+        case 'rename_column':
+            configHtml = '<div class="mb-3">';
+            configHtml += '<label class="form-label">选择要重命名的列：</label>';
+            configHtml += getColumnInput('op-column', true);
+            configHtml += '</div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">新列名：</label>';
+            configHtml += '<input type="text" class="form-control" id="op-new-name" placeholder="输入新的列名">';
+            configHtml += '</div>';
+            break;
+
+        case 'delete_column':
+            configHtml = '<div class="mb-3">';
+            configHtml += '<label class="form-label">选择要删除的列（可多选）：</label>';
+            configHtml += '<select class="form-select" id="op-columns" multiple size="5">';
+            configHtml += getAccumulatedColumns().map(function(c) { return '<option value="' + c + '">' + c + '</option>'; }).join('');
+            configHtml += '</select>';
+            configHtml += '<small class="text-muted">按住 Ctrl/Cmd 键可多选</small>';
+            configHtml += '</div>';
+            break;
+
+        case 'filter_rows':
+            configHtml = '<div class="mb-3">';
+            configHtml += '<label class="form-label">选择列：</label>';
+            configHtml += getColumnInput('op-column', true);
+            configHtml += '</div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">条件：</label>';
+            configHtml += '<select class="form-select" id="op-condition">';
+            configHtml += '<option value=">">&gt; 大于</option>';
+            configHtml += '<option value=">=">&gt;= 大于等于</option>';
+            configHtml += '<option value="<">&lt; 小于</option>';
+            configHtml += '<option value="<=">&lt;= 小于等于</option>';
+            configHtml += '<option value="==">== 等于</option>';
+            configHtml += '<option value="!=">!= 不等于</option>';
+            configHtml += '<option value="contains">包含 (contains)</option>';
+            configHtml += '</select></div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">值：</label>';
+            configHtml += '<input type="text" class="form-control" id="op-value" placeholder="输入比较值">';
+            configHtml += '</div>';
+            break;
+
+        case 'calculate_column':
+            configHtml = '<div class="mb-3">';
+            configHtml += '<label class="form-label">新列名称：</label>';
+            configHtml += '<input type="text" class="form-control" id="op-new-column" placeholder="输入新列的名称">';
+            configHtml += '</div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">计算方式：</label>';
+            configHtml += '<select class="form-select" id="op-calc-type">';
+            configHtml += '<option value="formula">使用公式</option>';
+            configHtml += '<option value="function">使用函数</option>';
+            configHtml += '</select></div>';
+            configHtml += '<div class="mb-3" id="formula-input">';
+            configHtml += '<label class="form-label">计算公式：</label>';
+            configHtml += '<input type="text" class="form-control" id="op-formula" placeholder="例如: 销售数量 * 销售单价">';
+            configHtml += '<small class="text-muted">支持基本数学运算 (+, -, *, /)。中文列名需用反引号</small>';
+            configHtml += '</div>';
+            configHtml += '<div class="mb-3" id="function-input" style="display:none;">';
+            configHtml += '<label class="form-label">选择函数：</label>';
+            configHtml += '<select class="form-select" id="op-function">';
+            configHtml += '<option value="sum">求和 (sum)</option>';
+            configHtml += '<option value="mean">平均值 (mean)</option>';
+            configHtml += '<option value="max">最大值 (max)</option>';
+            configHtml += '<option value="min">最小值 (min)</option>';
+            configHtml += '<option value="count">计数 (count)</option>';
+            configHtml += '<option value="upper">转换为大写 (upper)</option>';
+            configHtml += '<option value="lower">转换为小写 (lower)</option>';
+            configHtml += '<option value="len">计算长度 (len)</option>';
+            configHtml += '<option value="strip">去除空格 (strip)</option>';
+            configHtml += '</select></div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">可用的列（点击插入到公式中）：</label>';
+            configHtml += '<div id="column-buttons-container">';
+            configHtml += getColumnButtons();
+            configHtml += '</div>';
+            configHtml += '</div>';
+            break;
+
+        case 'modify_column':
+            configHtml = '<div class="mb-3">';
+            configHtml += '<label class="form-label">选择要修改的列：</label>';
+            configHtml += getColumnInput('op-column', true);
+            configHtml += '</div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">修改方式：</label>';
+            configHtml += '<select class="form-select" id="op-modify-type">';
+            configHtml += '<option value="replace">批量替换</option>';
+            configHtml += '<option value="function">应用函数</option>';
+            configHtml += '<option value="condition">条件修改</option>';
+            configHtml += '</select></div>';
+            configHtml += '<div id="modify-replace" class="modify-sub">';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">查找内容：</label>';
+            configHtml += '<input type="text" class="form-control" id="op-find" placeholder="要查找的值">';
+            configHtml += '</div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">替换为：</label>';
+            configHtml += '<input type="text" class="form-control" id="op-replace" placeholder="替换后的值（留空表示删除）">';
+            configHtml += '</div>';
+            configHtml += '</div>';
+            configHtml += '<div id="modify-function" class="modify-sub" style="display:none;">';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">选择函数：</label>';
+            configHtml += '<select class="form-select" id="op-function">';
+            configHtml += '<option value="upper">转换为大写</option>';
+            configHtml += '<option value="lower">转换为小写</option>';
+            configHtml += '<option value="strip">去除空格</option>';
+            configHtml += '<option value="title">首字母大写</option>';
+            configHtml += '<option value="len">计算长度</option>';
+            configHtml += '<option value="round">四舍五入(2位)</option>';
+            configHtml += '<option value="abs">绝对值</option>';
+            configHtml += '<option value="int">转换为整数</option>';
+            configHtml += '<option value="float">转换为浮点数</option>';
+            configHtml += '</select></div>';
+            configHtml += '</div>';
+            configHtml += '<div id="modify-condition" class="modify-sub" style="display:none;">';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">条件列：</label>';
+            configHtml += getColumnInput('op-cond-column', true);
+            configHtml += '</div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">条件：</label>';
+            configHtml += '<input type="text" class="form-control" id="op-cond-expr" placeholder="例如: > 100 或 == 北京">';
+            configHtml += '</div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">满足条件时设置为：</label>';
+            configHtml += '<input type="text" class="form-control" id="op-cond-value" placeholder="新值">';
+            configHtml += '</div>';
+            configHtml += '</div>';
+            // 绑定修改方式切换事件
+            setTimeout(function() {
+                $('#op-modify-type').on('change', function() {
+                    const mt = $(this).val();
+                    $('.modify-sub').hide();
+                    if (mt === 'replace') $('#modify-replace').show();
+                    else if (mt === 'function') $('#modify-function').show();
+                    else if (mt === 'condition') $('#modify-condition').show();
+                });
+            }, 50);
+            break;
+
+        case 'merge_files':
+            if (uploadedFiles.length < 2) {
+                configHtml = '<div class="alert alert-warning">请先上传至少2个文件</div>';
+            } else {
+                configHtml = '<div class="mb-3">';
+                configHtml += '<label class="form-label">选择要合并的第二个文件：</label>';
+                configHtml += '<select class="form-select" id="op-second-file">';
+                configHtml += '<option value="">-- 请选择 --</option>';
+                configHtml += getFileOptions();
+                configHtml += '</select></div>';
+                configHtml += '<div class="mb-3">';
+                configHtml += '<label class="form-label">合并类型：</label>';
+                configHtml += '<select class="form-select" id="op-merge-type">';
+                configHtml += '<option value="inner">内连接 (inner)</option>';
+                configHtml += '<option value="left">左连接 (left)</option>';
+                configHtml += '<option value="right">右连接 (right)</option>';
+                configHtml += '<option value="outer">外连接 (outer)</option>';
+                configHtml += '</select></div>';
+                configHtml += '<div class="mb-3">';
+                configHtml += '<label class="form-label">合并的列（两个文件共有的列名）：</label>';
+                configHtml += '<input type="text" class="form-control" id="op-merge-column" placeholder="输入列名">';
+                configHtml += '</div>';
+            }
+            break;
+
+        case 'group_by':
+            // 分组列选择（多选，使用累积列）
+            configHtml = '<div class="mb-3">';
+            configHtml += '<label class="form-label">分组列（可多选）：</label>';
+            configHtml += '<select class="form-select" id="op-group-columns" multiple size="5">';
+            configHtml += getAccumulatedColumns().map(function(c) { return '<option value="' + c + '">' + c + '</option>'; }).join('');
+            configHtml += '</select>';
+            configHtml += '<small class="text-muted">按住 Ctrl/Cmd 键可多选</small>';
+            configHtml += '</div>';
+            // 聚合配置区（动态添加多行）
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">聚合配置：</label>';
+            configHtml += '<div id="agg-config-list"></div>';
+            configHtml += '<button type="button" class="btn btn-sm btn-outline-success mt-1" id="btn-add-agg">+ 添加聚合</button>';
+            configHtml += '</div>';
+            break;
+    }
+
+    container.html(configHtml);
+    container.show();
+
+    // 绑定列名按钮点击事件
+    setTimeout(function() {
+        $('.column-btn').on('click', function() {
+            const colName = $(this).data('col');
+            const isChinese = /[\u4e00-\u9fa5]/.test(colName);
+            const isSpecial = /[^a-zA-Z0-9_]/.test(colName);
+            const insertText = (isChinese || isSpecial) ? '`' + colName + '`' : colName;
+            const formulaInput = $('#op-formula');
+            const currentVal = formulaInput.val();
+            const cursorPos = formulaInput[0].selectionStart || currentVal.length;
+            const newVal = currentVal.substring(0, cursorPos) + insertText + currentVal.substring(cursorPos);
+            formulaInput.val(newVal);
+            formulaInput.focus();
+        });
+
+        // 绑定计算方式切换事件
+        $('#op-calc-type').on('change', function() {
+            const ct = $(this).val();
+            if (ct === 'formula') {
+                $('#formula-input').show();
+                $('#function-input').hide();
+            } else {
+                $('#formula-input').hide();
+                $('#function-input').show();
+            }
+        });
+
+        // 绑定 group_by 的添加聚合按钮
+        $('#btn-add-agg').off('click').on('click', addAggRow);
+        // 默认添加一行
+        if ($('#agg-config-list').children().length === 0) {
+            addAggRow();
+        }
+    }, 50);
+}
+
+function addAggRow() {
+    const list = $('#agg-config-list');
+    const idx = list.children().length;
+    const rowId = 'agg-row-' + idx;
+    const accCols = getAccumulatedColumns();
+    let colOptions = accCols.map(function(c) { return '<option value="' + c + '">' + c + '</option>'; }).join('');
+    let html = '<div class="row g-2 mb-2" id="' + rowId + '">';
+    html += '<div class="col-4">';
+    html += '<select class="form-select form-select-sm agg-column">';
+    html += colOptions;
+    html += '</select>';
+    html += '</div>';
+    html += '<div class="col-3">';
+    html += '<select class="form-select form-select-sm agg-function">';
+    html += '<option value="sum">求和</option>';
+    html += '<option value="mean">平均值</option>';
+    html += '<option value="max">最大值</option>';
+    html += '<option value="min">最小值</option>';
+    html += '<option value="count">计数</option>';
+    html += '<option value="first">第一个</option>';
+    html += '<option value="last">最后一个</option>';
+    html += '<option value="median">中位数</option>';
+    html += '<option value="std">标准差</option>';
+    html += '<option value="var">方差</option>';
+    html += '<option value="nunique">唯一值数</option>';
+    html += '</select>';
+    html += '</div>';
+    html += '<div class="col-4">';
+    html += '<input type="text" class="form-control form-control-sm agg-newname" placeholder="新列名（可选）">';
+    html += '</div>';
+    html += '<div class="col-1">';
+    html += '<button type="button" class="btn btn-sm btn-outline-danger" onclick="$(\'#' + rowId + '\').remove();">X</button>';
+    html += '</div>';
+    html += '<small class="text-muted col-12">列 | 函数 | 新列名</small>';
+    html += '</div>';
+    list.append(html);
+}
+
+function uploadFiles() {
+    const fileInput = $('#file-input')[0];
+    if (!fileInput.files || fileInput.files.length === 0) {
+        alert('请选择文件');
+        return;
+    }
+
+    const formData = new FormData();
+    for (let i = 0; i < fileInput.files.length; i++) {
+        formData.append('files', fileInput.files[i]);
+    }
+    if (sessionId) {
+        formData.append('session_id', sessionId);
+    }
+
+    const btn = $('#btn-upload');
+    btn.prop('disabled', true).text('上传中...');
+
+    $.ajax({
+        url: '/upload',
+        type: 'POST',
+        data: formData,
+        processData: false,
+        contentType: false,
+        success: function(response) {
+            if (response.success) {
+                if (response.session_id) {
+                    sessionId = response.session_id;
+                }
+                // 后端返回的是 session 内所有文件，直接替换而非追加，避免重复
+                uploadedFiles = response.files;
+                renderFileList();
+                fileInput.value = '';
+                btn.text('上传文件');
+                // 统计本次新增数量
+                var newCount = response.files.length - (uploadedFiles.length - response.files.length);
+                alert('上传成功！当前共 ' + response.files.length + ' 个文件');
+            } else {
+                alert('上传失败: ' + response.error);
+            }
+        },
+        error: function(xhr, status, error) {
+            alert('上传失败: ' + error);
+            console.error(xhr.responseText);
+        },
+        complete: function() {
+            btn.prop('disabled', false).text('上传文件');
+        }
+    });
+}
+
+function renderFileList() {
+    const list = $('#file-list');
+    list.empty();
+    if (uploadedFiles.length === 0) {
+        list.hide();
+        $('#step-operations').hide();
+        $('#step-process').hide();
+        return;
+    }
+    list.show();
+    list.append('<h6>已上传的文件：</h6>');
+    const ul = $('<ul class="list-group"></ul>');
+    uploadedFiles.forEach(function(f) {
+        const li = $('<li class="list-group-item d-flex justify-content-between align-items-center"></li>');
+        const displayName = f.original_name || f.filename;
+        const nameSpan = $('<span></span>').text(displayName + ' (' + f.rows + ' 行, ' + f.columns.length + ' 列)');
+        const btnGroup = $('<div class="btn-group btn-group-sm"></div>');
+        const previewBtn = $('<button class="btn btn-outline-primary">预览</button>');
+        previewBtn.on('click', function() { previewFile(f.filename); });
+        const delBtn = $('<button class="btn btn-outline-danger">删除</button>');
+        delBtn.on('click', function() { deleteFile(f.filename); });
+        btnGroup.append(previewBtn).append(delBtn);
+        li.append(nameSpan).append(btnGroup);
+        ul.append(li);
+    });
+    list.append(ul);
+
+    // 显示步骤2和步骤3
+    $('#step-operations').show();
+    $('#step-process').show();
+
+    // 自动预览第一个文件
+    if (uploadedFiles.length > 0) {
+        // 预览所有未缓存的文件
+        uploadedFiles.forEach(function(f) {
+            if (!previewCache[f.filename]) {
+                previewFile(f.filename);
+            }
+        });
+        // 如果当前没有选中的文件，选第一个
+        if (!currentPreviewFile || !uploadedFiles.find(f => f.filename === currentPreviewFile)) {
+            currentPreviewFile = uploadedFiles[0].filename;
+        }
+        renderPreviewTabs();
+    }
+}
+
+function previewFile(filename) {
+    $.ajax({
+        url: '/preview/' + encodeURIComponent(filename),
+        type: 'GET',
+        dataType: 'json',
+        success: function(response) {
+            if (response.error) {
+                console.error('预览失败: ' + response.error);
+                return;
+            }
+            // 缓存数据
+            previewCache[filename] = response;
+            // 如果当前正在显示这个文件，或没有选中文件，则渲染
+            if (currentPreviewFile === filename || !currentPreviewFile) {
+                currentPreviewFile = filename;
+                renderPreviewTabs();
+            }
+        },
+        error: function(xhr, status, error) {
+            console.error('Preview error:', error, xhr.responseText);
+        }
+    });
+}
+
+function renderPreviewTabs() {
+    const container = $('#preview-container');
+    container.empty();
+
+    if (uploadedFiles.length === 0) {
+        container.html('<p class="text-muted text-center">请先上传Excel文件</p>');
+        return;
+    }
+
+    // 生成 Tab 导航
+    let tabNavHtml = '<ul class="nav nav-tabs" id="preview-tabs" role="tablist">';
+    uploadedFiles.forEach(function(f, i) {
+        const isActive = f.filename === currentPreviewFile;
+        const displayName = f.original_name || f.filename;
+        // 文件名太长则截断
+        const shortName = displayName.length > 15 ? displayName.substring(0, 13) + '...' : displayName;
+        tabNavHtml += '<li class="nav-item" role="presentation">';
+        tabNavHtml += '<button class="nav-link ' + (isActive ? 'active' : '') + '" data-filename="' + f.filename + '" type="button">' + shortName;
+        tabNavHtml += ' <span class="badge bg-secondary">' + f.rows + '行</span>';
+        tabNavHtml += '</button></li>';
+    });
+    tabNavHtml += '</ul>';
+    container.append(tabNavHtml);
+
+    // 生成 Tab 内容区
+    const tabContent = $('<div class="tab-content mt-2" id="preview-tab-content"></div>');
+    container.append(tabContent);
+
+    // 渲染当前文件的数据
+    const data = previewCache[currentPreviewFile];
+    if (!data) {
+        tabContent.html('<p class="text-muted">加载中...</p>');
+        return;
+    }
+
+    renderSinglePreview(tabContent, data);
+
+    // 绑定 Tab 切换事件
+    $('#preview-tabs .nav-link').on('click', function(e) {
+        e.preventDefault();
+        const filename = $(this).data('filename');
+        currentPreviewFile = filename;
+        renderPreviewTabs();
+    });
+}
+
+function renderSinglePreview(container, data) {
+    const title = $('<h6 class="text-muted mb-2"></h6>').text(data.filename + ' (前 ' + data.preview_rows + ' 行，共 ' + data.total_rows + ' 行)');
+    container.append(title);
+
+    if (!data.columns || data.columns.length === 0) {
+        container.append('<p class="text-muted">无数据</p>');
+        return;
+    }
+
+    let tableHtml = '<div class="table-responsive" style="max-height: 550px; overflow-y: auto;"><table class="table table-sm table-bordered table-hover"><thead class="sticky-top"><tr>';
+    data.columns.forEach(function(col) {
+        const safeCol = String(col).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        tableHtml += '<th class="bg-light">' + safeCol + '</th>';
+    });
+    tableHtml += '</tr></thead><tbody>';
+
+    data.data.forEach(function(row) {
+        tableHtml += '<tr>';
+        data.columns.forEach(function(col) {
+            let val = row[col];
+            if (val === null || val === undefined) {
+                val = '';
+            }
+            const safeVal = String(val).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            tableHtml += '<td>' + safeVal + '</td>';
+        });
+        tableHtml += '</tr>';
+    });
+    tableHtml += '</tbody></table></div>';
+    container.append(tableHtml);
+
+    // 如果已有操作配置，重新渲染
+    if ($('#operation-type').val()) {
+        showOperationConfig($('#operation-type').val());
+    }
+}
+
+function deleteFile(filename) {
+    if (!confirm('确定要删除这个文件吗？')) return;
+    $.ajax({
+        url: '/delete_file/' + encodeURIComponent(filename),
+        type: 'DELETE',
+        success: function(response) {
+            if (response.success) {
+                uploadedFiles = uploadedFiles.filter(function(f) { return f.filename !== filename; });
+                delete previewCache[filename];
+                if (currentPreviewFile === filename) {
+                    currentPreviewFile = uploadedFiles.length > 0 ? uploadedFiles[0].filename : null;
+                }
+                renderFileList();
+                renderPreviewTabs();
+            } else {
+                alert('删除失败: ' + response.error);
+            }
+        },
+        error: function(xhr, status, error) {
+            alert('删除失败: ' + error);
+        }
+    });
+}
+
+function addOperation() {
+    const opType = $('#operation-type').val();
+    if (!opType) {
+        alert('请选择操作类型');
+        return;
+    }
+
+    const operation = { type: opType };
+
+    switch(opType) {
+        case 'rename_column':
+            const col = $('#op-column').val();
+            const newName = $('#op-new-name').val();
+            if (!col || !newName) { alert('请填写完整的配置信息'); return; }
+            operation.column = col;
+            operation.new_name = newName;
+            operation.description = '重命名列: ' + col + ' -> ' + newName;
+            break;
+
+        case 'delete_column':
+            const cols = $('#op-columns').val();
+            if (!cols || cols.length === 0) { alert('请选择要删除的列'); return; }
+            operation.columns = cols;
+            operation.description = '删除列: ' + cols.join(', ');
+            break;
+
+        case 'filter_rows':
+            const fcol = $('#op-column').val();
+            const cond = $('#op-condition').val();
+            const val = $('#op-value').val();
+            if (!fcol || !val) { alert('请填写完整的配置信息'); return; }
+            operation.column = fcol;
+            operation.condition = cond;
+            operation.value = val;
+            operation.description = '过滤: ' + fcol + ' ' + cond + ' ' + val;
+            break;
+
+        case 'calculate_column':
+            const newCol = $('#op-new-column').val();
+            const calcType = $('#op-calc-type').val();
+            if (!newCol) { alert('请填写新列名称'); return; }
+            operation.new_column = newCol;
+            operation.calc_type = calcType;
+            if (calcType === 'formula') {
+                const formula = $('#op-formula').val();
+                if (!formula) { alert('请填写计算公式'); return; }
+                operation.formula = formula;
+                operation.description = '计算新列: ' + newCol + ' = ' + formula;
+            } else {
+                const func = $('#op-function').val();
+                operation.function = func;
+                operation.description = '计算新列: ' + newCol + ' = ' + func + '(列)';
+            }
+            break;
+
+        case 'modify_column':
+            const mcol = $('#op-column').val();
+            if (!mcol) { alert('请选择要修改的列'); return; }
+            operation.column = mcol;
+            const mtype = $('#op-modify-type').val();
+            operation.modify_type = mtype;
+            if (mtype === 'replace') {
+                const find = $('#op-find').val();
+                const replace = $('#op-replace').val();
+                if (find === '') { alert('请输入查找内容'); return; }
+                operation.find = find;
+                operation.replace = replace;
+                operation.description = '修改列 ' + mcol + ': 替换 ' + find + ' -> ' + replace;
+            } else if (mtype === 'function') {
+                operation.function = $('#op-function').val();
+                operation.description = '修改列 ' + mcol + ': 应用函数 ' + operation.function;
+            } else if (mtype === 'condition') {
+                const condCol = $('#op-cond-column').val();
+                const condExpr = $('#op-cond-expr').val();
+                const condVal = $('#op-cond-value').val();
+                if (!condCol || !condExpr) { alert('请填写条件信息'); return; }
+                operation.cond_column = condCol;
+                operation.cond_expr = condExpr;
+                operation.cond_value = condVal;
+                operation.description = '修改列 ' + mcol + ': 当 ' + condCol + condExpr + ' 时设为 ' + condVal;
+            }
+            break;
+
+        case 'merge_files':
+            if (uploadedFiles.length < 2) { alert('请先上传至少2个文件'); return; }
+            const secondFile = $('#op-second-file').val();
+            const mergeType = $('#op-merge-type').val();
+            const mergeCol = $('#op-merge-column').val();
+            if (!secondFile || !mergeCol) { alert('请填写完整的配置信息'); return; }
+            operation.second_file = secondFile;
+            operation.merge_type = mergeType;
+            operation.merge_column = mergeCol;
+            operation.description = '合并文件: ' + mergeType + ' on ' + mergeCol;
+            break;
+
+        case 'group_by':
+            const groupCols = $('#op-group-columns').val();
+            if (!groupCols || groupCols.length === 0) { alert('请选择至少一个分组列'); return; }
+            const aggRows = $('#agg-config-list .row');
+            if (aggRows.length === 0) { alert('请至少添加一个聚合配置'); return; }
+            const aggConfig = [];
+            let aggDesc = [];
+            aggRows.each(function() {
+                const col = $(this).find('.agg-column').val();
+                const func = $(this).find('.agg-function').val();
+                const newName = $(this).find('.agg-newname').val().trim();
+                if (col && func) {
+                    aggConfig.push({ column: col, function: func, new_name: newName });
+                    const funcNames = {sum:'求和',mean:'平均',max:'最大',min:'最小',count:'计数',first:'首个',last:'末个',median:'中位',std:'标准差',var:'方差',nunique:'唯一数'};
+                    aggDesc.push(col + '.' + (funcNames[func] || func));
+                }
+            });
+            if (aggConfig.length === 0) { alert('请填写完整的聚合配置'); return; }
+            operation.group_columns = groupCols;
+            operation.agg_config = aggConfig;
+            operation.description = '分组[' + groupCols.join(',') + '] 聚合: ' + aggDesc.join(', ');
+            break;
+    }
+
+    operations.push(operation);
+    renderOperations();
+    // 清空当前操作配置，准备添加下一个操作
+    $('#operation-type').val('');
+    $('#operation-config').hide().empty();
+    alert('操作已添加！可继续添加下一个操作（可用列已更新）');
+}
+
+function renderOperations() {
+    const list = $('#operations-list');
+    list.empty();
+    if (operations.length === 0) {
+        $('#added-operations').hide();
+        $('#btn-process').prop('disabled', true);
+        return;
+    }
+    $('#added-operations').show();
+    operations.forEach(function(op, index) {
+        const li = $('<li class="list-group-item d-flex justify-content-between align-items-center"></li>');
+        const desc = $('<span></span>').text((index + 1) + '. ' + op.description);
+        const delBtn = $('<button class="btn btn-sm btn-outline-danger">删除</button>');
+        delBtn.on('click', function() {
+            operations.splice(index, 1);
+            renderOperations();
+            // 删除操作后，重新渲染当前操作配置，更新可用列
+            const currentOpType = $('#operation-type').val();
+            if (currentOpType) {
+                showOperationConfig(currentOpType);
+            }
+        });
+        li.append(desc).append(delBtn);
+        list.append(li);
+    });
+    $('#btn-process').prop('disabled', false);
+
+    // 操作列表变化后，重新渲染当前操作配置，更新可用列
+    const currentOpType = $('#operation-type').val();
+    if (currentOpType) {
+        showOperationConfig(currentOpType);
+    }
+}
+
+function processFiles() {
+    if (operations.length === 0) {
+        alert('请先添加操作');
+        return;
+    }
+    if (uploadedFiles.length === 0) {
+        alert('请先上传文件');
+        return;
+    }
+
+    const btn = $('#btn-process');
+    btn.prop('disabled', true).text('处理中...');
+
+    $.ajax({
+        url: '/process',
+        type: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify({
+            operations: operations,
+            main_file: currentPreviewFile || uploadedFiles[0].filename,
+            session_id: sessionId
+        }),
+        success: function(response) {
+            if (response.success) {
+                resultData = response;
+                codeData = response.code;
+                showResult(response);
+            } else {
+                alert('处理失败: ' + response.error);
+            }
+        },
+        error: function(xhr, status, error) {
+            alert('处理失败: ' + error);
+            console.error(xhr.responseText);
+        },
+        complete: function() {
+            btn.prop('disabled', false).text('开始处理');
+        }
+    });
+}
+
+function showResult(data) {
+    $('#result-filename').text(data.result_filename);
+    $('#result-rows').text(data.result_rows);
+    $('#result-cols').text(data.result_cols);
+
+    // 显示代码
+    let codePreview = data.code || '';
+    if (codePreview.length > 3000) {
+        codePreview = codePreview.substring(0, 3000) + '\n\n... (代码较长，已截断，请下载查看完整内容)';
+    }
+    $('#code-preview code').text(codePreview);
+
+    // 显示结果预览表格（如果有 preview_data）
+    const previewDiv = $('#result-preview-data');
+    previewDiv.empty();
+    if (data.preview_data && data.preview_data.length > 0) {
+        let html = '<table class="table table-sm table-bordered table-hover"><thead class="sticky-top"><tr>';
+        data.preview_columns.forEach(function(col) {
+            const safeCol = String(col).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            html += '<th class="bg-light">' + safeCol + '</th>';
+        });
+        html += '</tr></thead><tbody>';
+        data.preview_data.forEach(function(row) {
+            html += '<tr>';
+            data.preview_columns.forEach(function(col) {
+                let val = row[col];
+                if (val === null || val === undefined) val = '';
+                const safeVal = String(val).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                html += '<td>' + safeVal + '</td>';
+            });
+            html += '</tr>';
+        });
+        html += '</tbody></table>';
+        previewDiv.html(html);
+    } else {
+        previewDiv.html('<p class="text-muted">点击下方按钮下载结果文件查看完整数据</p>');
+    }
+
+    // 绑定 Tab 切换
+    $('#result-tabs .nav-link').off('click').on('click', function() {
+        $('#result-tabs .nav-link').removeClass('active');
+        $(this).addClass('active');
+        const tab = $(this).data('result-tab');
+        if (tab === 'preview') {
+            $('#result-preview-panel').show();
+            $('#result-code-panel').hide();
+        } else {
+            $('#result-preview-panel').hide();
+            $('#result-code-panel').show();
+        }
+    });
+
+    $('#result-modal').modal('show');
+}
+
+function downloadResult() {
+    if (!resultData) { alert('没有可下载的结果'); return; }
+    window.location.href = '/download_result';
+}
+
+function downloadCode() {
+    if (!codeData) { alert('没有可下载的代码'); return; }
+    const blob = new Blob([codeData], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'excel_processing_code.py';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+}
+
+function resetPage() {
+    if (!confirm('确定要重新开始吗？所有文件和操作将被清空。')) return;
+    $.ajax({
+        url: '/reset',
+        type: 'POST',
+        success: function(response) {
+            if (response.success) {
+                uploadedFiles = [];
+                operations = [];
+                currentPreviewFile = null;
+                previewCache = {};
+                resultData = null;
+                codeData = null;
+                sessionId = null;
+                renderFileList();
+                renderOperations();
+                $('#preview-container').html('<p class="text-muted text-center">请先上传Excel文件</p>');
+                $('#operation-type').val('');
+                $('#operation-config').hide().empty();
+                $('#file-input').val('');
+                $('#btn-upload').prop('disabled', false);
+                $('#result-modal').modal('hide');
+            }
+        }
+    });
+}

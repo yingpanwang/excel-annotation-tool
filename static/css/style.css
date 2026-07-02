@@ -1,0 +1,124 @@
+/* Excel标注处理工具 - 样式文件 */
+
+body {
+    background-color: #f8f9fa;
+    font-family: 'Microsoft YaHei', Arial, sans-serif;
+}
+
+.navbar {
+    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+}
+
+.card {
+    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    border: none;
+    margin-bottom: 20px;
+}
+
+.card-header {
+    font-weight: bold;
+}
+
+#preview-panel {
+    min-height: 200px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#data-table {
+    font-size: 0.85rem;
+}
+
+#data-table thead th {
+    background-color: #343a40;
+    color: white;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    white-space: nowrap;
+}
+
+.table-responsive {
+    border: 1px solid #dee2e6;
+    border-radius: 0.25rem;
+}
+
+.file-item {
+    padding: 10px;
+    margin: 5px 0;
+    background-color: #f8f9fa;
+    border: 1px solid #dee2e6;
+    border-radius: 0.25rem;
+    cursor: pointer;
+    transition: all 0.3s;
+}
+
+.file-item:hover {
+    background-color: #e9ecef;
+    border-color: #0d6efd;
+}
+
+.file-item.active {
+    background-color: #cfe2ff;
+    border-color: #0d6efd;
+}
+
+.operation-item {
+    padding: 10px;
+    margin: 5px 0;
+    background-color: #f8f9fa;
+    border: 1px solid #dee2e6;
+    border-radius: 0.25rem;
+    position: relative;
+}
+
+.operation-item .btn-delete-operation {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+}
+
+#operation-config {
+    background-color: #f8f9fa;
+    border-radius: 0.25rem;
+}
+
+.form-label {
+    font-weight: 500;
+    margin-top: 10px;
+}
+
+.btn {
+    transition: all 0.3s;
+}
+
+.btn:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+}
+
+#process-status .spinner-border {
+    width: 1rem;
+    height: 1rem;
+}
+
+.modal-body {
+    max-height: 500px;
+    overflow-y: auto;
+}
+
+#result-info {
+    padding: 15px;
+    background-color: #d1e7dd;
+    border: 1px solid #badbcc;
+    border-radius: 0.25rem;
+    color: #0f5132;
+}
+
+/* 响应式调整 */
+@media (max-width: 768px) {
+    .col-md-4, .col-md-8 {
+        margin-bottom: 20px;
+    }
+}

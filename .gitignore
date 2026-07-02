@@ -1,0 +1,35 @@
+# 上传的文件
+uploads/
+
+# 生成的代码
+generated_code/
+
+# 处理结果输出
+outputs/
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# 虚拟环境
+venv/
+.venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 日志
+*.log
+
+# 测试数据（可选，按需保留）
+# 测试数据*.csv
