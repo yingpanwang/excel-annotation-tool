@@ -133,6 +133,14 @@ function getAccumulatedColumns() {
             }
         } else if (op.type === 'modify_column') {
             // 修改列值：列名不变
+        } else if (op.type === 'regression') {
+            // 回归预测：新增预测列
+            const predCol = op.pred_column || (op.target_column + '_预测');
+            if (cols.indexOf(predCol) === -1) cols.push(predCol);
+        } else if (op.type === 'kmeans_cluster') {
+            // 聚类：新增标签列
+            const labelCol = op.label_column || '聚类标签';
+            if (cols.indexOf(labelCol) === -1) cols.push(labelCol);
         }
     });
     return cols;
@@ -378,6 +386,48 @@ function showOperationConfig(opType) {
             configHtml += '<label class="form-label">聚合配置：</label>';
             configHtml += '<div id="agg-config-list"></div>';
             configHtml += '<button type="button" class="btn btn-sm btn-outline-success mt-1" id="btn-add-agg">+ 添加聚合</button>';
+            configHtml += '</div>';
+            break;
+
+        case 'regression':
+            // 回归预测
+            configHtml = '<div class="mb-3">';
+            configHtml += '<label class="form-label">自变量列（特征，可多选）：</label>';
+            configHtml += '<select class="form-select" id="op-feature-columns" multiple size="5">';
+            configHtml += getAccumulatedColumns().map(function(c) { return '<option value="' + c + '">' + c + '</option>'; }).join('');
+            configHtml += '</select>';
+            configHtml += '<small class="text-muted">选择一个或多个数值列作为自变量 X</small>';
+            configHtml += '</div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">因变量列（目标 Y）：</label>';
+            configHtml += getColumnInput('op-target-column', true);
+            configHtml += '</div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">预测值列名：</label>';
+            configHtml += '<input type="text" class="form-control" id="op-pred-column" placeholder="留空则自动命名（目标列_预测）">';
+            configHtml += '</div>';
+            configHtml += '<div class="form-check mb-3">';
+            configHtml += '<input type="checkbox" class="form-check-input" id="op-show-info" checked>';
+            configHtml += '<label class="form-check-label" for="op-show-info">输出模型信息（R²、系数、截距）到控制台</label>';
+            configHtml += '</div>';
+            break;
+
+        case 'kmeans_cluster':
+            // K-Means 聚类
+            configHtml = '<div class="mb-3">';
+            configHtml += '<label class="form-label">聚类特征列（可多选）：</label>';
+            configHtml += '<select class="form-select" id="op-feature-columns" multiple size="5">';
+            configHtml += getAccumulatedColumns().map(function(c) { return '<option value="' + c + '">' + c + '</option>'; }).join('');
+            configHtml += '</select>';
+            configHtml += '<small class="text-muted">选择用于聚类的数值列，会自动标准化</small>';
+            configHtml += '</div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">聚类数量 K：</label>';
+            configHtml += '<input type="number" class="form-control" id="op-n-clusters" value="3" min="2" max="20">';
+            configHtml += '</div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">聚类标签列名：</label>';
+            configHtml += '<input type="text" class="form-control" id="op-label-column" value="聚类标签" placeholder="聚类标签">';
             configHtml += '</div>';
             break;
     }
@@ -804,6 +854,31 @@ function addOperation() {
             operation.group_columns = groupCols;
             operation.agg_config = aggConfig;
             operation.description = '分组[' + groupCols.join(',') + '] 聚合: ' + aggDesc.join(', ');
+            break;
+
+        case 'regression':
+            const featCols = $('#op-feature-columns').val();
+            const targetCol = $('#op-target-column').val();
+            const predCol = $('#op-pred-column').val().trim();
+            const showInfo = $('#op-show-info').is(':checked');
+            if (!featCols || featCols.length === 0) { alert('请选择至少一个自变量列'); return; }
+            if (!targetCol) { alert('请选择因变量列'); return; }
+            operation.feature_columns = featCols;
+            operation.target_column = targetCol;
+            operation.pred_column = predCol;
+            operation.show_model_info = showInfo;
+            operation.description = '回归预测: ' + featCols.join('+') + ' -> ' + targetCol;
+            break;
+
+        case 'kmeans_cluster':
+            const kmFeatCols = $('#op-feature-columns').val();
+            const nClusters = parseInt($('#op-n-clusters').val()) || 3;
+            const labelCol = $('#op-label-column').val().trim() || '聚类标签';
+            if (!kmFeatCols || kmFeatCols.length === 0) { alert('请选择至少一个聚类特征列'); return; }
+            operation.feature_columns = kmFeatCols;
+            operation.n_clusters = nClusters;
+            operation.label_column = labelCol;
+            operation.description = 'K-Means聚类(K=' + nClusters + '): ' + kmFeatCols.join('+');
             break;
     }
 
