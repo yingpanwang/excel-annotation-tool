@@ -567,17 +567,36 @@ def process_files():
                 if not X_cols:
                     raise ValueError(f'自变量列不存在: {feature_cols}')
 
+                # 检查列是否为数值类型（提前给出清晰错误，而非静默转 NaN）
+                non_numeric_x = [c for c in X_cols if not pd.api.types.is_numeric_dtype(result_df[c])]
+                if non_numeric_x:
+                    raise ValueError(
+                        f'自变量列必须为数值类型，以下列为非数值列: {non_numeric_x}。'
+                        f'请选择数值列（如销量、金额等），文本列无法用于回归。'
+                    )
+                if not pd.api.types.is_numeric_dtype(result_df[target_col]):
+                    raise ValueError(
+                        f'因变量列「{target_col}」不是数值类型，无法用于回归。'
+                        f'请选择数值列作为预测目标。'
+                    )
+
                 # 转换为数值，处理缺失值
                 X = result_df[X_cols].apply(pd.to_numeric, errors='coerce')
                 y = pd.to_numeric(result_df[target_col], errors='coerce')
 
                 # 只保留 X 和 y 都有值的行
                 valid_mask = X.notna().all(axis=1) & y.notna()
+                n_valid = int(valid_mask.sum())
+                n_total = len(result_df)
+                if n_valid < 2:
+                    n_missing = n_total - n_valid
+                    raise ValueError(
+                        f'有效数据太少（{n_valid}/{n_total} 行），至少需要 2 行完整数据。'
+                        f'有 {n_missing} 行存在缺失值，请检查数据或更换列。'
+                    )
+
                 X_valid = X[valid_mask]
                 y_valid = y[valid_mask]
-
-                if len(X_valid) < 2:
-                    raise ValueError('有效数据太少，至少需要2行完整数据')
 
                 # 训练模型
                 model = LinearRegression()
@@ -611,13 +630,26 @@ def process_files():
                 if not X_cols:
                     raise ValueError(f'聚类列不存在: {feature_cols}')
 
+                # 检查列是否为数值类型（提前给出清晰错误，而非静默转 NaN）
+                non_numeric = [c for c in X_cols if not pd.api.types.is_numeric_dtype(result_df[c])]
+                if non_numeric:
+                    raise ValueError(
+                        f'聚类特征列必须为数值类型，以下列为非数值列: {non_numeric}。'
+                        f'请选择数值列（如销量、金额等），文本列无法用于聚类。'
+                    )
+
                 # 准备数据
                 X = result_df[X_cols].apply(pd.to_numeric, errors='coerce')
                 valid_mask = X.notna().all(axis=1)
+                n_valid = int(valid_mask.sum())
+                n_total = len(result_df)
+                if n_valid < n_clusters:
+                    n_missing = n_total - n_valid
+                    raise ValueError(
+                        f'有效数据太少（{n_valid}/{n_total} 行），至少需要 {n_clusters} 行完整数据。'
+                        f'有 {n_missing} 行存在缺失值，请检查数据、更换列或减少聚类数 K。'
+                    )
                 X_valid = X[valid_mask]
-
-                if len(X_valid) < n_clusters:
-                    raise ValueError(f'有效数据太少({len(X_valid)}行)，至少需要{n_clusters}行')
 
                 # 标准化 + 聚类
                 scaler = StandardScaler()
