@@ -67,6 +67,7 @@ $(document).ready(function() {
     // 延迟加载操作列表，确保页面完全渲染
     setTimeout(function() {
         loadOperations();
+        loadRecentFiles();
     }, 100);
 });
 
@@ -597,6 +598,8 @@ function uploadFiles() {
                 fileInput.value = '';
                 btn.text('上传文件');
                 showNotify('上传成功！当前共 ' + response.files.length + ' 个文件', 'success');
+                // 上传后刷新最近文件列表
+                loadRecentFiles();
             } else {
                 showNotify('上传失败: ' + (response.error || '未知错误'), 'danger');
             }
@@ -607,6 +610,89 @@ function uploadFiles() {
         },
         complete: function() {
             btn.prop('disabled', false).text('上传文件');
+        }
+    });
+}
+
+// ===== 最近上传过的文件：列表展示 + 一键选用 =====
+
+// 拉取 uploads 目录中最近修改的 5 个文件，渲染到"最近文件"区块
+function loadRecentFiles() {
+    $.ajax({
+        url: '/recent_files',
+        type: 'GET',
+        success: function(response) {
+            renderRecentFiles(response.files || []);
+        },
+        error: function(xhr) {
+            // 静默失败，不影响主流程
+            console.warn('加载最近文件失败:', extractAjaxError(xhr, '加载失败'));
+        }
+    });
+}
+
+function renderRecentFiles(files) {
+    const section = $('#recent-files-section');
+    const list = $('#recent-files-list');
+    list.empty();
+
+    if (!files || files.length === 0) {
+        section.hide();
+        return;
+    }
+
+    section.show();
+    files.forEach(function(f) {
+        // 已在当前会话里的文件标记一下，避免重复加入
+        const inSession = uploadedFiles.some(function(uf) { return uf.filename === f.filename; });
+        const displayName = f.original_name || f.filename;
+        const shortName = displayName.length > 20 ? displayName.substring(0, 18) + '...' : displayName;
+
+        const item = $('<button type="button" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center py-2"></button>');
+        const left = $('<div class="text-start"></div>');
+        left.append('<div class="small fw-bold">' + escapeHtml(shortName) + '</div>');
+        left.append('<div class="small text-muted">' + f.rows + ' 行 · ' + f.column_count + ' 列 · ' + (f.mtime || '') + '</div>');
+        item.append(left);
+
+        if (inSession) {
+            item.append('<span class="badge bg-success">已加入</span>');
+            item.prop('disabled', true).addClass('disabled');
+        } else {
+            item.append('<span class="badge bg-primary">使用</span>');
+        }
+
+        item.on('click', function() {
+            if (inSession) return;
+            useExistingFile(f.filename);
+        });
+        list.append(item);
+    });
+}
+
+// 把 uploads 中已有的文件加入当前会话
+function useExistingFile(filename) {
+    $.ajax({
+        url: '/use_existing_file',
+        type: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify({
+            filename: filename,
+            session_id: sessionId
+        }),
+        success: function(response) {
+            if (response.success) {
+                sessionId = response.session_id;
+                uploadedFiles = response.files;
+                renderFileList();
+                // 刷新最近文件列表（把刚加入的标记为"已加入"）
+                loadRecentFiles();
+                showNotify(response.message || '已加入会话', 'success');
+            } else {
+                showNotify('加入失败: ' + (response.error || '未知错误'), 'danger');
+            }
+        },
+        error: function(xhr) {
+            showNotify('加入失败: ' + extractAjaxError(xhr, '加入失败'), 'danger');
         }
     });
 }
@@ -783,6 +869,8 @@ function deleteFile(filename) {
                 renderFileList();
                 renderPreviewTabs();
                 showNotify('文件已删除', 'success');
+                // 删除后刷新最近文件列表
+                loadRecentFiles();
             } else {
                 showNotify('删除失败: ' + (response.error || '未知错误'), 'danger');
             }

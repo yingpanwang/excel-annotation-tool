@@ -198,6 +198,120 @@ def upload_files():
     })
 
 
+@app.route('/recent_files')
+def recent_files():
+    """列出 uploads 目录中最近修改的 5 个文件，供页面快速选用"""
+    upload_dir = Config.UPLOAD_FOLDER
+    if not os.path.isdir(upload_dir):
+        return jsonify({'files': []})
+
+    # 收集所有允许格式的文件，附带修改时间
+    candidates = []
+    for fname in os.listdir(upload_dir):
+        if not allowed_file(fname):
+            continue
+        fpath = os.path.join(upload_dir, fname)
+        if not os.path.isfile(fpath):
+            continue
+        try:
+            mtime = os.path.getmtime(fpath)
+        except OSError:
+            continue
+        candidates.append((fname, fpath, mtime))
+
+    # 按修改时间倒序，取前 5
+    candidates.sort(key=lambda x: x[2], reverse=True)
+    top = candidates[:5]
+
+    result = []
+    for fname, fpath, mtime in top:
+        try:
+            if fname.lower().endswith('.csv'):
+                df = pd.read_csv(fpath, nrows=1)
+            else:
+                df = pd.read_excel(fpath, nrows=1)
+            columns = df.columns.tolist()
+            # 读取完整行数（用 len 读一次，文件不大）
+            if fname.lower().endswith('.csv'):
+                full_df = pd.read_csv(fpath)
+            else:
+                full_df = pd.read_excel(fpath)
+            rows = len(full_df)
+        except Exception as e:
+            # 读取失败的文件跳过，避免阻塞列表
+            continue
+        result.append({
+            'filename': fname,
+            'original_name': fname,
+            'columns': columns,
+            'rows': rows,
+            'column_count': len(columns),
+            'mtime': datetime.fromtimestamp(mtime).strftime('%Y-%m-%d %H:%M')
+        })
+
+    return jsonify({'files': result})
+
+
+@app.route('/use_existing_file', methods=['POST'])
+def use_existing_file():
+    """把 uploads 目录中已有的文件加入当前会话，无需重新上传"""
+    data = request.get_json()
+    if not data:
+        return jsonify({'error': '没有提供参数'}), 400
+
+    filename = data.get('filename')
+    if not filename:
+        return jsonify({'error': '请指定文件名'}), 400
+
+    # 安全检查：只允许 uploads 目录内的文件，禁止路径穿越
+    filepath = os.path.join(Config.UPLOAD_FOLDER, os.path.basename(filename))
+    if not os.path.exists(filepath):
+        return jsonify({'error': f'文件不存在: {filename}'}), 404
+    if not allowed_file(filename):
+        return jsonify({'error': f'不支持的文件格式: {filename}'}), 400
+
+    # 获取或创建 session
+    session_id = data.get('session_id')
+    if not session_id or session_id not in user_sessions:
+        session_id = datetime.now().strftime('%Y%m%d%H%M%S%f')
+        user_sessions[session_id] = {'files': [], 'operations': []}
+
+    fname = os.path.basename(filepath)
+    # 若 session 已包含该文件，直接返回，避免重复
+    existing = [f for f in user_sessions[session_id]['files'] if f['filename'] == fname]
+    if existing:
+        return jsonify({
+            'success': True,
+            'session_id': session_id,
+            'files': user_sessions[session_id]['files'],
+            'message': '该文件已在当前会话中'
+        })
+
+    try:
+        if fname.lower().endswith('.csv'):
+            df = pd.read_csv(filepath)
+        else:
+            df = pd.read_excel(filepath)
+    except Exception as e:
+        return jsonify({'error': f'读取文件失败: {str(e)}'}), 400
+
+    file_info = {
+        'filename': fname,
+        'original_name': fname,
+        'columns': df.columns.tolist(),
+        'rows': len(df),
+        'row_count': len(df),
+        'column_count': len(df.columns)
+    }
+    user_sessions[session_id]['files'].append(file_info)
+
+    return jsonify({
+        'success': True,
+        'session_id': session_id,
+        'files': user_sessions[session_id]['files']
+    })
+
+
 @app.route('/preview/<filename>')
 def preview_file(filename):
     """预览Excel文件数据"""
