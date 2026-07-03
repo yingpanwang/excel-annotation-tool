@@ -1,0 +1,452 @@
+/* ===== DAG编辑器全局布局 ===== */
+html, body {
+    height: 100%;
+    overflow: hidden;
+    background: #f0f2f5;
+}
+
+.dag-layout {
+    display: flex;
+    height: calc(100vh - 96px);  /* 减去 navbar + 底部栏 */
+    gap: 0;
+}
+
+/* ===== 左侧操作池 ===== */
+.dag-sidebar {
+    width: 200px;
+    min-width: 200px;
+    background: #fff;
+    border-right: 1px solid #dee2e6;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.sidebar-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #6c757d;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 6px;
+    padding: 4px 0;
+    border-bottom: 1px solid #eee;
+}
+
+.sidebar-section {
+    margin-bottom: 4px;
+}
+
+.palette-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    margin-bottom: 3px;
+    background: #f8f9fa;
+    border: 1px solid #e9ecef;
+    border-radius: 6px;
+    cursor: grab;
+    font-size: 13px;
+    transition: all 0.2s;
+    user-select: none;
+}
+
+.palette-item:hover {
+    background: #e9ecef;
+    border-color: #0d6efd;
+    transform: translateX(2px);
+}
+
+.palette-item:active {
+    cursor: grabbing;
+}
+
+.palette-icon {
+    font-size: 16px;
+    width: 20px;
+    text-align: center;
+}
+
+.palette-file {
+    background: #e8f4fd;
+    border-color: #b6d4fe;
+}
+
+.palette-output {
+    background: #d1e7dd;
+    border-color: #badbcc;
+}
+
+.sidebar-note {
+    font-size: 11px;
+    color: #adb5bd;
+    padding-left: 28px;
+    margin-bottom: 6px;
+}
+
+/* ===== 画布区域 ===== */
+.dag-canvas-wrapper {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    position: relative;
+}
+
+.canvas-toolbar {
+    display: flex;
+    align-items: center;
+    padding: 6px 12px;
+    background: #fff;
+    border-bottom: 1px solid #dee2e6;
+    min-height: 38px;
+}
+
+.dag-canvas {
+    flex: 1;
+    position: relative;
+    background: #f8f9fa;
+    background-image:
+        radial-gradient(circle, #dee2e6 1px, transparent 1px);
+    background-size: 20px 20px;
+    overflow: hidden;
+    transition: background 0.3s;
+}
+
+/* 拖拽悬停高亮 */
+.dag-canvas.drag-over {
+    background: #e8f4fd;
+    background-image:
+        radial-gradient(circle, #0d6efd 1px, transparent 1px);
+    background-size: 20px 20px;
+}
+
+.canvas-placeholder {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    color: #ced4da;
+    font-size: 18px;
+    pointer-events: none;
+}
+
+/* ===== 画布上的节点 ===== */
+.dag-node {
+    position: absolute;
+    width: 180px;
+    min-height: 50px;
+    background: #fff;
+    border: 2px solid #dee2e6;
+    border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+    cursor: move;
+    z-index: 10;
+    transition: box-shadow 0.2s;
+}
+
+.dag-node:hover {
+    box-shadow: 0 4px 16px rgba(0,0,0,0.12);
+}
+
+.dag-node.selected {
+    border-color: #0d6efd;
+    box-shadow: 0 0 0 3px rgba(13,110,253,0.2);
+}
+
+.dag-node.file-source {
+    border-color: #0d6efd;
+    background: #f0f7ff;
+}
+
+.dag-node.node-output {
+    border-color: #198754;
+    background: #f0fff4;
+}
+
+.node-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px;
+    background: #f8f9fa;
+    border-bottom: 1px solid #eee;
+    border-radius: 6px 6px 0 0;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.file-source .node-header { background: #cfe2ff; }
+.node-output .node-header { background: #d1e7dd; }
+
+.node-header .node-delete {
+    cursor: pointer;
+    color: #dc3545;
+    font-size: 14px;
+    line-height: 1;
+    opacity: 0;
+    transition: opacity 0.2s;
+    background: none;
+    border: none;
+    padding: 0 2px;
+}
+
+.dag-node:hover .node-delete {
+    opacity: 1;
+}
+
+.node-body {
+    padding: 8px 10px;
+    font-size: 12px;
+    color: #6c757d;
+    min-height: 24px;
+}
+
+.node-body .node-desc {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.node-body .node-status-badge {
+    display: inline-block;
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 10px;
+    margin-top: 4px;
+}
+
+.node-body .badge-configured {
+    background: #d1e7dd;
+    color: #0f5132;
+}
+
+.node-body .badge-unconfigured {
+    background: #fff3cd;
+    color: #856404;
+}
+
+/* ===== jsPlumb 端点 ===== */
+.dag-node .ep-target {
+    position: absolute;
+    top: -8px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 16px;
+    height: 16px;
+    background: #6c757d;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    cursor: crosshair;
+    z-index: 15;
+    transition: background 0.2s;
+}
+
+.dag-node .ep-source {
+    position: absolute;
+    bottom: -8px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 16px;
+    height: 16px;
+    background: #0d6efd;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    cursor: crosshair;
+    z-index: 15;
+    transition: background 0.2s;
+}
+
+.dag-node .ep-target:hover,
+.dag-node .ep-source:hover {
+    transform: translateX(-50%) scale(1.3);
+}
+
+.dag-node .ep-target:hover { background: #198754; }
+.dag-node .ep-source:hover { background: #dc3545; }
+
+/* 输出节点的端点特殊颜色 */
+.node-output .ep-source { display: none; }
+
+/* 文件源节点特殊颜色 */
+.file-source .ep-target { display: none; }
+
+/* jsPlumb 连线样式 */
+.jtk-connector {
+    z-index: 5;
+}
+
+.jtk-connector path {
+    stroke: #6c757d;
+    stroke-width: 2;
+}
+
+.jtk-connector.jtk-hover path {
+    stroke: #0d6efd;
+    stroke-width: 3;
+}
+
+.jtk-overlay {
+    cursor: pointer;
+    color: #dc3545;
+    font-size: 16px;
+    font-weight: bold;
+    background: rgba(255,255,255,0.9);
+    border-radius: 50%;
+    width: 20px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    transition: opacity 0.2s;
+}
+
+.jtk-connector:hover .jtk-overlay {
+    opacity: 1;
+}
+
+.jtk-endpoint {
+    z-index: 12;
+}
+
+/* ===== 右侧配置面板 ===== */
+.dag-config-panel {
+    width: 320px;
+    min-width: 320px;
+    background: #fff;
+    border-left: 1px solid #dee2e6;
+    padding: 16px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+}
+
+.config-placeholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    color: #adb5bd;
+}
+
+.config-title {
+    font-size: 15px;
+    font-weight: 600;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #dee2e6;
+    margin-bottom: 12px;
+}
+
+.config-body {
+    flex: 1;
+    overflow-y: auto;
+}
+
+.config-body .form-label {
+    font-size: 13px;
+    font-weight: 500;
+    margin-top: 8px;
+    margin-bottom: 4px;
+}
+
+.config-body .form-select,
+.config-body .form-control {
+    font-size: 13px;
+}
+
+.config-body .small.text-muted {
+    font-size: 11px;
+}
+
+.config-body .column-btn {
+    font-size: 12px;
+    padding: 2px 8px;
+}
+
+.config-actions {
+    padding-top: 12px;
+    border-top: 1px solid #dee2e6;
+}
+
+/* ===== 底部操作栏 ===== */
+.dag-bottom-bar {
+    height: 42px;
+    background: #fff;
+    border-top: 1px solid #dee2e6;
+    display: flex;
+    align-items: center;
+    padding: 0 16px;
+}
+
+/* ===== 拖拽时的克隆预览 ===== */
+.palette-drag-clone {
+    position: fixed;
+    pointer-events: none;
+    z-index: 10000;
+    padding: 6px 12px;
+    background: #0d6efd;
+    color: #fff;
+    border-radius: 6px;
+    font-size: 13px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+    opacity: 0.9;
+}
+
+/* ===== 无效连接提示 ===== */
+.dag-notification {
+    position: fixed;
+    top: 60px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 9999;
+    padding: 10px 20px;
+    background: #fff3cd;
+    border: 1px solid #ffc107;
+    border-radius: 8px;
+    color: #856404;
+    font-size: 14px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+    display: none;
+}
+
+/* ===== 响应式 ===== */
+@media (max-width: 1200px) {
+    .dag-config-panel {
+        width: 260px;
+        min-width: 260px;
+    }
+}
+
+@media (max-width: 992px) {
+    .dag-layout {
+        flex-direction: column;
+        height: auto;
+    }
+    .dag-sidebar {
+        width: 100%;
+        min-width: 100%;
+        flex-direction: row;
+        flex-wrap: wrap;
+        padding: 8px;
+        max-height: 160px;
+        overflow-y: auto;
+    }
+    .sidebar-section {
+        margin-right: 12px;
+    }
+    .dag-canvas-wrapper {
+        height: 60vh;
+    }
+    .dag-config-panel {
+        width: 100%;
+        min-width: 100%;
+        max-height: 300px;
+        border-left: none;
+        border-top: 1px solid #dee2e6;
+    }
+}

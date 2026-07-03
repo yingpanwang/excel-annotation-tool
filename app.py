@@ -19,6 +19,9 @@ Config.init_folders()
 user_sessions = {}
 
 
+from strategies import OPERATION_REGISTRY
+
+
 # ===== 全局错误处理：确保所有错误都返回 JSON，前端能拿到具体原因 =====
 @app.errorhandler(400)
 def bad_request(e):
@@ -134,6 +137,12 @@ def allowed_file(filename):
 def index():
     """主页"""
     return render_template('index.html')
+
+
+@app.route('/dag')
+def dag_editor():
+    """DAG可视化编辑器页面"""
+    return render_template('dag.html')
 
 
 @app.route('/upload', methods=['POST'])
@@ -432,9 +441,14 @@ def get_operations():
             'description': '选择自变量和因变量，自动拟合线性回归并生成预测值'
         },
         {
+            'type': 'map_values',
+            'name': '列值映射',
+            'description': '将列中的值按自定义键值对映射替换'
+        },
+        {
             'type': 'kmeans_cluster',
             'name': '聚类分析',
-            'description': 'K-Means聚类，自动分组并输出聚类标签'
+            'description': 'K-Means聚类，自动分组并支持自定义标签名'
         }
     ]
 
@@ -482,312 +496,14 @@ def process_files():
     except Exception as e:
         return jsonify({'error': f'读取主文件失败: {str(e)}'}), 500
 
-    # 执行操作
+    # 执行操作 — 策略模式分发
     try:
         for op in operations:
             op_type = op.get('type')
-            if op_type == 'rename_column':
-                col = op.get('column')
-                new_name = op.get('new_name')
-                if col in result_df.columns:
-                    result_df = result_df.rename(columns={col: new_name})
-
-            elif op_type == 'delete_column':
-                cols = op.get('columns', [])
-                result_df = result_df.drop(columns=[c for c in cols if c in result_df.columns])
-
-            elif op_type == 'filter_rows':
-                col = op.get('column')
-                cond = op.get('condition')
-                val = op.get('value')
-                if col in result_df.columns:
-                    if cond == '>':
-                        result_df = result_df[result_df[col] > float(val)]
-                    elif cond == '>=':
-                        result_df = result_df[result_df[col] >= float(val)]
-                    elif cond == '<':
-                        result_df = result_df[result_df[col] < float(val)]
-                    elif cond == '<=':
-                        result_df = result_df[result_df[col] <= float(val)]
-                    elif cond == '==':
-                        result_df = result_df[result_df[col].astype(str) == str(val)]
-                    elif cond == '!=':
-                        result_df = result_df[result_df[col].astype(str) != str(val)]
-                    elif cond == 'contains':
-                        result_df = result_df[result_df[col].astype(str).str.contains(str(val), na=False)]
-
-            elif op_type == 'calculate_column':
-                new_column = op.get('new_column')
-                calc_type = op.get('calc_type', 'formula')
-                if calc_type == 'formula':
-                    formula = op.get('formula')
-                    try:
-                        result_df[new_column] = eval_formula(result_df, formula)
-                    except Exception as e:
-                        raise ValueError(f'计算公式错误: {str(e)}')
-                else:
-                    # function 模式 - 对所有数值列或指定列操作
-                    func = op.get('function')
-                    target_col = op.get('target_column')  # 可选指定列
-                    if not target_col:
-                        # 默认取第一个数值列
-                        for c in result_df.columns:
-                            if c != new_column and pd.api.types.is_numeric_dtype(result_df[c]):
-                                target_col = c
-                                break
-                    if not target_col:
-                        # 退而求其次取第一列
-                        for c in result_df.columns:
-                            if c != new_column:
-                                target_col = c
-                                break
-                    if target_col:
-                        if func == 'sum':
-                            result_df[new_column] = result_df[target_col].sum()
-                        elif func == 'mean':
-                            result_df[new_column] = result_df[target_col].mean()
-                        elif func == 'max':
-                            result_df[new_column] = result_df[target_col].max()
-                        elif func == 'min':
-                            result_df[new_column] = result_df[target_col].min()
-                        elif func == 'count':
-                            result_df[new_column] = result_df[target_col].count()
-                        elif func == 'upper':
-                            result_df[new_column] = result_df[target_col].astype(str).str.upper()
-                        elif func == 'lower':
-                            result_df[new_column] = result_df[target_col].astype(str).str.lower()
-                        elif func == 'len':
-                            result_df[new_column] = result_df[target_col].astype(str).str.len()
-                        elif func == 'strip':
-                            result_df[new_column] = result_df[target_col].astype(str).str.strip()
-
-            elif op_type == 'modify_column':
-                col = op.get('column')
-                modify_type = op.get('modify_type')
-                if col in result_df.columns:
-                    if modify_type == 'replace':
-                        find_val = op.get('find', '')
-                        replace_val = op.get('replace', '')
-                        result_df[col] = result_df[col].astype(str).str.replace(find_val, replace_val)
-                    elif modify_type == 'function':
-                        func = op.get('function')
-                        if func == 'upper':
-                            result_df[col] = result_df[col].astype(str).str.upper()
-                        elif func == 'lower':
-                            result_df[col] = result_df[col].astype(str).str.lower()
-                        elif func == 'strip':
-                            result_df[col] = result_df[col].astype(str).str.strip()
-                        elif func == 'title':
-                            result_df[col] = result_df[col].astype(str).str.title()
-                        elif func == 'len':
-                            result_df[col] = result_df[col].astype(str).str.len()
-                        elif func == 'round':
-                            result_df[col] = pd.to_numeric(result_df[col], errors='coerce').round(2)
-                        elif func == 'abs':
-                            result_df[col] = pd.to_numeric(result_df[col], errors='coerce').abs()
-                        elif func == 'int':
-                            result_df[col] = pd.to_numeric(result_df[col], errors='coerce').astype('Int64')
-                        elif func == 'float':
-                            result_df[col] = pd.to_numeric(result_df[col], errors='coerce')
-                    elif modify_type == 'condition':
-                        cond_col = op.get('cond_column')
-                        cond_expr = op.get('cond_expr', '').strip()
-                        cond_value = op.get('cond_value', '')
-                        if cond_col in result_df.columns:
-                            # 解析条件表达式，例如 "> 100" 或 "== 北京"
-                            m = re.match(r'^\s*(>=|<=|==|!=|>|<|contains)\s*(.+)$', cond_expr)
-                            if m:
-                                op_sym = m.group(1)
-                                op_val = m.group(2).strip()
-                                if op_sym == '>':
-                                    mask = pd.to_numeric(result_df[cond_col], errors='coerce') > float(op_val)
-                                elif op_sym == '>=':
-                                    mask = pd.to_numeric(result_df[cond_col], errors='coerce') >= float(op_val)
-                                elif op_sym == '<':
-                                    mask = pd.to_numeric(result_df[cond_col], errors='coerce') < float(op_val)
-                                elif op_sym == '<=':
-                                    mask = pd.to_numeric(result_df[cond_col], errors='coerce') <= float(op_val)
-                                elif op_sym == '==':
-                                    mask = result_df[cond_col].astype(str) == op_val
-                                elif op_sym == '!=':
-                                    mask = result_df[cond_col].astype(str) != op_val
-                                elif op_sym == 'contains':
-                                    mask = result_df[cond_col].astype(str).str.contains(op_val, na=False)
-                                else:
-                                    mask = None
-                                if mask is not None:
-                                    result_df.loc[mask, col] = cond_value
-
-            elif op_type == 'merge_files':
-                second_file = op.get('second_file')
-                merge_type = op.get('merge_type', 'inner')
-                merge_col = op.get('merge_column')
-                if second_file:
-                    second_filepath = os.path.join(Config.UPLOAD_FOLDER, second_file)
-                    if os.path.exists(second_filepath):
-                        if second_file.lower().endswith('.csv'):
-                            df2 = pd.read_csv(second_filepath)
-                        else:
-                            df2 = pd.read_excel(second_filepath)
-                        if merge_col in result_df.columns and merge_col in df2.columns:
-                            result_df = result_df.merge(df2, on=merge_col, how=merge_type)
-
-            elif op_type == 'group_by':
-                # 分组聚合
-                group_cols = op.get('group_columns', [])
-                agg_config = op.get('agg_config', [])  # [{column, function, new_name}]
-                if group_cols and agg_config:
-                    # 检查分组列是否存在
-                    valid_group_cols = [c for c in group_cols if c in result_df.columns]
-                    if not valid_group_cols:
-                        raise ValueError(f'分组列不存在: {group_cols}')
-
-                    # 构建聚合字典
-                    agg_dict = {}
-                    rename_map = {}
-                    for ac in agg_config:
-                        col = ac.get('column')
-                        func = ac.get('function')
-                        new_name = ac.get('new_name') or f'{col}_{func}'
-                        if col in result_df.columns:
-                            agg_dict[col] = func
-                            rename_map[col] = new_name
-
-                    if agg_dict:
-                        # 执行分组聚合
-                        result_df = result_df.groupby(valid_group_cols, as_index=False).agg(agg_dict)
-                        # 重命名聚合后的列
-                        result_df = result_df.rename(columns=rename_map)
-
-            elif op_type == 'regression':
-                # 回归预测
-                from sklearn.linear_model import LinearRegression
-                from sklearn.impute import SimpleImputer
-                import numpy as np
-
-                feature_cols = op.get('feature_columns', [])
-                target_col = op.get('target_column')
-                pred_col = op.get('pred_column', f'{target_col}_预测')
-                # 可选: 是否输出模型信息
-                show_model_info = op.get('show_model_info', True)
-
-                if not feature_cols or not target_col:
-                    raise ValueError('请指定自变量列和因变量列')
-                if target_col not in result_df.columns:
-                    raise ValueError(f'因变量列不存在: {target_col}')
-
-                # 准备数据
-                X_cols = [c for c in feature_cols if c in result_df.columns]
-                if not X_cols:
-                    raise ValueError(f'自变量列不存在: {feature_cols}')
-
-                # 检查列是否为数值类型（提前给出清晰错误，而非静默转 NaN）
-                non_numeric_x = [c for c in X_cols if not pd.api.types.is_numeric_dtype(result_df[c])]
-                if non_numeric_x:
-                    raise ValueError(
-                        f'自变量列必须为数值类型，以下列为非数值列: {non_numeric_x}。'
-                        f'请选择数值列（如销量、金额等），文本列无法用于回归。'
-                    )
-                if not pd.api.types.is_numeric_dtype(result_df[target_col]):
-                    raise ValueError(
-                        f'因变量列「{target_col}」不是数值类型，无法用于回归。'
-                        f'请选择数值列作为预测目标。'
-                    )
-
-                # 转换为数值，处理缺失值
-                X = result_df[X_cols].apply(pd.to_numeric, errors='coerce')
-                y = pd.to_numeric(result_df[target_col], errors='coerce')
-
-                # 只保留 X 和 y 都有值的行
-                valid_mask = X.notna().all(axis=1) & y.notna()
-                n_valid = int(valid_mask.sum())
-                n_total = len(result_df)
-                if n_valid < 2:
-                    n_missing = n_total - n_valid
-                    raise ValueError(
-                        f'有效数据太少（{n_valid}/{n_total} 行），至少需要 2 行完整数据。'
-                        f'有 {n_missing} 行存在缺失值，请检查数据或更换列。'
-                    )
-
-                X_valid = X[valid_mask]
-                y_valid = y[valid_mask]
-
-                # 训练模型
-                model = LinearRegression()
-                model.fit(X_valid, y_valid)
-
-                # 预测（对所有行预测，缺失值用0填充）
-                X_pred = X.fillna(0)
-                result_df[pred_col] = model.predict(X_pred)
-
-                # 附加模型信息到操作（供代码生成和UI展示）
-                op['_model_info'] = {
-                    'r2': float(model.score(X_valid, y_valid)),
-                    'coef': dict(zip(X_cols, [float(c) for c in model.coef_])),
-                    'intercept': float(model.intercept_),
-                    'n_samples': len(X_valid),
-                }
-
-            elif op_type == 'kmeans_cluster':
-                # K-Means 聚类
-                from sklearn.cluster import KMeans
-                from sklearn.preprocessing import StandardScaler
-                import numpy as np
-
-                feature_cols = op.get('feature_columns', [])
-                n_clusters = op.get('n_clusters', 3)
-                label_col = op.get('label_column', '聚类标签')
-
-                if not feature_cols:
-                    raise ValueError('请指定用于聚类的列')
-                X_cols = [c for c in feature_cols if c in result_df.columns]
-                if not X_cols:
-                    raise ValueError(f'聚类列不存在: {feature_cols}')
-
-                # 检查列是否为数值类型（提前给出清晰错误，而非静默转 NaN）
-                non_numeric = [c for c in X_cols if not pd.api.types.is_numeric_dtype(result_df[c])]
-                if non_numeric:
-                    raise ValueError(
-                        f'聚类特征列必须为数值类型，以下列为非数值列: {non_numeric}。'
-                        f'请选择数值列（如销量、金额等），文本列无法用于聚类。'
-                    )
-
-                # 准备数据
-                X = result_df[X_cols].apply(pd.to_numeric, errors='coerce')
-                valid_mask = X.notna().all(axis=1)
-                n_valid = int(valid_mask.sum())
-                n_total = len(result_df)
-                if n_valid < n_clusters:
-                    n_missing = n_total - n_valid
-                    raise ValueError(
-                        f'有效数据太少（{n_valid}/{n_total} 行），至少需要 {n_clusters} 行完整数据。'
-                        f'有 {n_missing} 行存在缺失值，请检查数据、更换列或减少聚类数 K。'
-                    )
-                X_valid = X[valid_mask]
-
-                # 标准化 + 聚类
-                scaler = StandardScaler()
-                X_scaled = scaler.fit_transform(X_valid)
-
-                kmeans = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
-                labels = kmeans.fit_predict(X_scaled)
-
-                # 所有行赋标签，无效数据标记为 -1
-                result_df[label_col] = -1
-                result_df.loc[valid_mask, label_col] = labels
-                # 转为可读标签
-                result_df[label_col] = result_df[label_col].apply(
-                    lambda x: f'簇{x}' if x >= 0 else '异常'
-                )
-
-                # 存储聚类信息
-                op['_model_info'] = {
-                    'n_clusters': n_clusters,
-                    'n_valid': len(X_valid),
-                    'n_features': len(X_cols),
-                    'cluster_sizes': {f'簇{i}': int((labels == i).sum()) for i in range(n_clusters)},
-                }
-
+            strategy = OPERATION_REGISTRY.get(op_type)
+            if strategy is None:
+                raise ValueError(f'不支持的操作: {op_type}')
+            result_df = strategy.execute(result_df, op)
     except Exception as e:
         return jsonify({'error': f'处理失败: {str(e)}'}), 500
 
@@ -882,189 +598,13 @@ def generate_python_code(main_file, operations, result_filename):
     code_lines.append('')
 
     for i, op in enumerate(operations):
-        op_type = op.get('type')
         desc = op.get('description', '')
+        code_lines.append(f'    # {i+1}. {desc}' if desc else f'    # 步骤 {i+1}')
+        strategy = OPERATION_REGISTRY.get(op.get('type'))
+        if strategy:
+            code_lines.extend(strategy.generate_code(op))
 
-        # 注释用中文描述操作，更像人写的
-        if desc:
-            code_lines.append(f'    # {i+1}. {desc}')
-        else:
-            code_lines.append(f'    # 步骤 {i+1}')
-
-        if op_type == 'rename_column':
-            col = op.get('column')
-            new_name = op.get('new_name')
-            code_lines.append(f'    df = df.rename(columns={{{repr(col)}: {repr(new_name)}}})')
-
-        elif op_type == 'delete_column':
-            cols = op.get('columns', [])
-            if len(cols) == 1:
-                code_lines.append(f'    df = df.drop(columns=[{repr(cols[0])}], errors="ignore")')
-            else:
-                cols_repr = ', '.join([repr(c) for c in cols])
-                code_lines.append(f'    df = df.drop(columns=[{cols_repr}], errors="ignore")')
-
-        elif op_type == 'filter_rows':
-            col = op.get('column')
-            cond = op.get('condition')
-            val = op.get('value')
-            if cond in ['>', '>=', '<', '<=']:
-                code_lines.append(f'    df = df[pd.to_numeric(df[{repr(col)}], errors="coerce") {cond} {val}]')
-            elif cond == '==':
-                code_lines.append(f'    df = df[df[{repr(col)}].astype(str) == {repr(val)}]')
-            elif cond == '!=':
-                code_lines.append(f'    df = df[df[{repr(col)}].astype(str) != {repr(val)}]')
-            elif cond == 'contains':
-                code_lines.append(f'    df = df[df[{repr(col)}].astype(str).str.contains({repr(val)}, na=False)]')
-
-        elif op_type == 'calculate_column':
-            new_column = op.get('new_column')
-            calc_type = op.get('calc_type', 'formula')
-            if calc_type == 'formula':
-                formula = op.get('formula')
-                code_lines.append(f'    df[{repr(new_column)}] = eval_formula(df, {repr(formula)})')
-            else:
-                func = op.get('function')
-                target_col = op.get('target_column', '')
-                func_map = {
-                    'sum': 'sum()', 'mean': 'mean()', 'max': 'max()',
-                    'min': 'min()', 'count': 'count()',
-                    'upper': 'astype(str).str.upper()',
-                    'lower': 'astype(str).str.lower()',
-                    'len': 'astype(str).str.len()',
-                    'strip': 'astype(str).str.strip()',
-                }
-                if not target_col:
-                    # 自动选第一个数值列
-                    code_lines.append('    # 自动选择第一个数值列')
-                    code_lines.append(f'    _target = next((c for c in df.columns if c != {repr(new_column)} and pd.api.types.is_numeric_dtype(df[c])), None)')
-                    if func in func_map:
-                        code_lines.append(f'    df[{repr(new_column)}] = df[_target].{func_map[func]}')
-                else:
-                    if func in func_map:
-                        code_lines.append(f'    df[{repr(new_column)}] = df[{repr(target_col)}].{func_map[func]}')
-
-        elif op_type == 'modify_column':
-            col = op.get('column')
-            modify_type = op.get('modify_type')
-
-            if modify_type == 'replace':
-                find = op.get('find', '')
-                replace = op.get('replace', '')
-                code_lines.append(f'    df[{repr(col)}] = df[{repr(col)}].astype(str).str.replace({repr(find)}, {repr(replace)})')
-
-            elif modify_type == 'function':
-                func = op.get('function')
-                # 字符串类函数
-                str_funcs = {
-                    'upper': 'astype(str).str.upper()',
-                    'lower': 'astype(str).str.lower()',
-                    'strip': 'astype(str).str.strip()',
-                    'title': 'astype(str).str.title()',
-                    'len': 'astype(str).str.len()',
-                }
-                # 数值类函数
-                num_funcs = {
-                    'round': 'round(2)',
-                    'abs': 'abs()',
-                    'int': 'astype("Int64")',
-                    'float': '',
-                }
-                if func in str_funcs:
-                    code_lines.append(f'    df[{repr(col)}] = df[{repr(col)}].{str_funcs[func]}')
-                elif func in num_funcs:
-                    code_lines.append(f'    df[{repr(col)}] = pd.to_numeric(df[{repr(col)}], errors="coerce").{num_funcs[func]}')
-
-            elif modify_type == 'condition':
-                cond_col = op.get('cond_column')
-                cond_expr = op.get('cond_expr', '').strip()
-                cond_value = op.get('cond_value', '')
-                m = re.match(r'^\s*(>=|<=|==|!=|>|<|contains)\s*(.+)$', cond_expr)
-                if m:
-                    op_sym = m.group(1)
-                    op_val = m.group(2).strip()
-                    if op_sym in ['>', '>=', '<', '<=']:
-                        code_lines.append(f'    mask = pd.to_numeric(df[{repr(cond_col)}], errors="coerce") {op_sym} {op_val}')
-                    elif op_sym == '==':
-                        code_lines.append(f'    mask = df[{repr(cond_col)}].astype(str) == {repr(op_val)}')
-                    elif op_sym == '!=':
-                        code_lines.append(f'    mask = df[{repr(cond_col)}].astype(str) != {repr(op_val)}')
-                    elif op_sym == 'contains':
-                        code_lines.append(f'    mask = df[{repr(cond_col)}].astype(str).str.contains({repr(op_val)}, na=False)')
-                    code_lines.append(f'    df.loc[mask, {repr(col)}] = {repr(cond_value)}')
-
-        elif op_type == 'merge_files':
-            second_file = op.get('second_file')
-            merge_type = op.get('merge_type', 'inner')
-            merge_col = op.get('merge_column')
-            code_lines.append(f'    # 读取第二个文件并合并')
-            code_lines.append(f'    read_fn2 = pd.read_csv if {repr(second_file)}.endswith(".csv") else pd.read_excel')
-            code_lines.append(f'    df2 = read_fn2({repr(second_file)})')
-            code_lines.append(f'    df = df.merge(df2, on={repr(merge_col)}, how={repr(merge_type)})')
-
-        elif op_type == 'group_by':
-            group_cols = op.get('group_columns', [])
-            agg_config = op.get('agg_config', [])
-            if group_cols and agg_config:
-                # 构建聚合字典
-                agg_dict_items = []
-                rename_items = []
-                for ac in agg_config:
-                    col = ac.get('column')
-                    func = ac.get('function')
-                    new_name = ac.get('new_name') or f'{col}_{func}'
-                    agg_dict_items.append(f'{repr(col)}: {repr(func)}')
-                    rename_items.append(f'{repr(col)}: {repr(new_name)}')
-                agg_dict_str = '{' + ', '.join(agg_dict_items) + '}'
-                rename_str = '{' + ', '.join(rename_items) + '}'
-                cols_list = '[' + ', '.join([repr(c) for c in group_cols]) + ']'
-                code_lines.append(f'    df = (df')
-                code_lines.append(f'        .groupby({cols_list}, as_index=False)')
-                code_lines.append(f'        .agg({agg_dict_str})')
-                code_lines.append(f'        .rename(columns={rename_str}))')
-
-        elif op_type == 'regression':
-            feature_cols = op.get('feature_columns', [])
-            target_col = op.get('target_column')
-            pred_col = op.get('pred_column', f'{target_col}_预测')
-            info = op.get('_model_info', {})
-            if feature_cols and target_col:
-                feat_list = '[' + ', '.join([repr(c) for c in feature_cols]) + ']'
-                code_lines.append(f'    from sklearn.linear_model import LinearRegression')
-                code_lines.append(f'    feature_cols = {feat_list}')
-                code_lines.append(f'    X = df[feature_cols].apply(pd.to_numeric, errors="coerce")')
-                code_lines.append(f'    y = pd.to_numeric(df[{repr(target_col)}], errors="coerce")')
-                code_lines.append(f'    mask = X.notna().all(axis=1) & y.notna()')
-                code_lines.append(f'    model = LinearRegression()')
-                code_lines.append(f'    model.fit(X[mask], y[mask])')
-                code_lines.append(f'    df[{repr(pred_col)}] = model.predict(X.fillna(0))')
-                if info:
-                    code_lines.append(f'    print(f"R² = {{model.score(X[mask], y[mask]):.4f}}")')
-                    code_lines.append(f'    print("系数:", dict(zip(feature_cols, model.coef_)))')
-                    code_lines.append(f'    print("截距:", model.intercept_)')
-
-        elif op_type == 'kmeans_cluster':
-            feature_cols = op.get('feature_columns', [])
-            n_clusters = op.get('n_clusters', 3)
-            label_col = op.get('label_column', '聚类标签')
-            info = op.get('_model_info', {})
-            if feature_cols:
-                feat_list = '[' + ', '.join([repr(c) for c in feature_cols]) + ']'
-                code_lines.append(f'    from sklearn.cluster import KMeans')
-                code_lines.append(f'    from sklearn.preprocessing import StandardScaler')
-                code_lines.append(f'    feature_cols = {feat_list}')
-                code_lines.append(f'    X = df[feature_cols].apply(pd.to_numeric, errors="coerce")')
-                code_lines.append(f'    mask = X.notna().all(axis=1)')
-                code_lines.append(f'    X_scaled = StandardScaler().fit_transform(X[mask])')
-                code_lines.append(f'    kmeans = KMeans(n_clusters={n_clusters}, random_state=42, n_init=10)')
-                code_lines.append(f'    labels = kmeans.fit_predict(X_scaled)')
-                code_lines.append(f'    df[{repr(label_col)}] = -1')
-                code_lines.append(f'    df.loc[mask, {repr(label_col)}] = labels')
-                code_lines.append(f'    df[{repr(label_col)}] = df[{repr(label_col)}].apply(lambda x: f"簇{{x}}" if x >= 0 else "异常")')
-
-        code_lines.append('')
-
-    # ========== 保存结果 ==========
+    code_lines.append('')
     code_lines.append('    # 保存结果')
     code_lines.append('    df.to_excel(OUTPUT_FILE, index=False)')
     code_lines.append('    print(f"处理完成，结果已保存到 {OUTPUT_FILE}")')
@@ -1103,6 +643,84 @@ def reset():
     if session_id and session_id in user_sessions:
         del user_sessions[session_id]
     return jsonify({'success': True})
+
+
+# ===== 流水线管理 =====
+@app.route('/api/pipelines', methods=['GET'])
+def list_pipelines():
+    """列出所有已保存的流水线"""
+    pipeline_dir = Config.PIPELINE_FOLDER
+    if not os.path.isdir(pipeline_dir):
+        return jsonify({'pipelines': []})
+    result = []
+    for fname in sorted(os.listdir(pipeline_dir)):
+        if fname.endswith('.json'):
+            fpath = os.path.join(pipeline_dir, fname)
+            try:
+                import json
+                with open(fpath, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                result.append({
+                    'name': fname[:-5],
+                    'label': data.get('label', fname[:-5]),
+                    'saved_at': data.get('saved_at', ''),
+                    'node_count': len(data.get('nodes', [])),
+                    'edge_count': len(data.get('edges', [])),
+                })
+            except Exception:
+                continue
+    result.sort(key=lambda x: x.get('saved_at', ''), reverse=True)
+    return jsonify({'pipelines': result})
+
+
+@app.route('/api/pipelines', methods=['POST'])
+def save_pipeline():
+    """保存流水线"""
+    data = request.get_json()
+    if not data:
+        return jsonify({'error': '没有提供数据'}), 400
+    name = (data.get('name') or 'pipeline').strip()
+    if not name:
+        return jsonify({'error': '请输入流水线名称'}), 400
+    # 安全文件名
+    import re as _re
+    safe_name = _re.sub(r'[\\/:*?"<>|]', '_', name)
+    pipeline_data = {
+        'label': name,
+        'saved_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        'nodes': data.get('nodes', []),
+        'edges': data.get('edges', []),
+        'main_file': data.get('main_file', ''),
+    }
+    fpath = os.path.join(Config.PIPELINE_FOLDER, safe_name + '.json')
+    import json
+    with open(fpath, 'w', encoding='utf-8') as f:
+        json.dump(pipeline_data, f, ensure_ascii=False, indent=2)
+    return jsonify({'success': True, 'name': safe_name})
+
+
+@app.route('/api/pipelines/<name>', methods=['GET'])
+def load_pipeline(name):
+    """加载流水线"""
+    safe_name = re.sub(r'[\\/:*?"<>|]', '_', name)
+    fpath = os.path.join(Config.PIPELINE_FOLDER, safe_name + '.json')
+    if not os.path.exists(fpath):
+        return jsonify({'error': '流水线不存在'}), 404
+    import json
+    with open(fpath, 'r', encoding='utf-8') as f:
+        data = json.load(f)
+    return jsonify({'success': True, 'pipeline': data})
+
+
+@app.route('/api/pipelines/<name>', methods=['DELETE'])
+def delete_pipeline(name):
+    """删除流水线"""
+    safe_name = re.sub(r'[\\/:*?"<>|]', '_', name)
+    fpath = os.path.join(Config.PIPELINE_FOLDER, safe_name + '.json')
+    if os.path.exists(fpath):
+        os.remove(fpath)
+        return jsonify({'success': True})
+    return jsonify({'error': '流水线不存在'}), 404
 
 
 if __name__ == '__main__':

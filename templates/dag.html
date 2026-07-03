@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Excel标注处理工具 - DAG模式</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/dag.css') }}">
+</head>
+<body>
+    <!-- Toast 通知容器 -->
+    <div class="toast-container position-fixed top-0 end-0 p-3" style="z-index: 9999;" id="toast-container"></div>
+
+    <!-- 顶部导航 -->
+    <nav class="navbar navbar-dark bg-primary mb-0">
+        <div class="container-fluid">
+            <span class="navbar-brand mb-0 h1">📊 Excel标注处理工具</span>
+            <div class="d-flex align-items-center gap-2">
+                <div class="btn-group btn-group-sm me-2">
+                    <a href="/" class="btn btn-outline-light">列表模式</a>
+                    <a href="/dag" class="btn btn-light active">DAG模式</a>
+                </div>
+                <button class="btn btn-outline-light btn-sm" id="btn-reset-dag">重新开始</button>
+            </div>
+        </div>
+    </nav>
+
+    <!-- 主布局: 左侧操作池 + 中间画布 + 右侧配置 -->
+    <div class="dag-layout">
+        <!-- ===== 左侧：操作池 ===== -->
+        <div class="dag-sidebar">
+            <div class="sidebar-section">
+                <h6 class="sidebar-title">📁 数据源</h6>
+                <div class="palette-item palette-file" data-optype="file_source" draggable="true">
+                    <span class="palette-icon">📄</span>
+                    <span>文件源</span>
+                </div>
+                <div class="sidebar-note">拖到画布并上传文件</div>
+            </div>
+
+            <div class="sidebar-section">
+                <h6 class="sidebar-title">✏️ 列操作</h6>
+                <div class="palette-item" data-optype="rename_column" draggable="true">
+                    <span class="palette-icon">✏️</span>
+                    <span>重命名列</span>
+                </div>
+                <div class="palette-item" data-optype="delete_column" draggable="true">
+                    <span class="palette-icon">🗑️</span>
+                    <span>删除列</span>
+                </div>
+                <div class="palette-item" data-optype="modify_column" draggable="true">
+                    <span class="palette-icon">🔧</span>
+                    <span>修改列值</span>
+                </div>
+                <div class="palette-item" data-optype="map_values" draggable="true">
+                    <span class="palette-icon">🔄</span>
+                    <span>列值映射</span>
+                </div>
+            </div>
+
+            <div class="sidebar-section">
+                <h6 class="sidebar-title">🔍 行操作</h6>
+                <div class="palette-item" data-optype="filter_rows" draggable="true">
+                    <span class="palette-icon">🔍</span>
+                    <span>过滤行</span>
+                </div>
+            </div>
+
+            <div class="sidebar-section">
+                <h6 class="sidebar-title">🧮 计算</h6>
+                <div class="palette-item" data-optype="calculate_column" draggable="true">
+                    <span class="palette-icon">🧮</span>
+                    <span>计算新列</span>
+                </div>
+                <div class="palette-item" data-optype="group_by" draggable="true">
+                    <span class="palette-icon">📊</span>
+                    <span>分组聚合</span>
+                </div>
+            </div>
+
+            <div class="sidebar-section">
+                <h6 class="sidebar-title">🤖 机器学习</h6>
+                <div class="palette-item" data-optype="regression" draggable="true">
+                    <span class="palette-icon">📈</span>
+                    <span>回归预测</span>
+                </div>
+                <div class="palette-item" data-optype="kmeans_cluster" draggable="true">
+                    <span class="palette-icon">🔮</span>
+                    <span>聚类分析</span>
+                </div>
+            </div>
+
+            <div class="sidebar-section">
+                <h6 class="sidebar-title">🔗 合并</h6>
+                <div class="palette-item" data-optype="merge_files" draggable="true">
+                    <span class="palette-icon">🔗</span>
+                    <span>合并文件</span>
+                </div>
+            </div>
+
+            <div class="sidebar-section">
+                <h6 class="sidebar-title">🏁 输出</h6>
+                <div class="palette-item palette-output" data-optype="output" draggable="true">
+                    <span class="palette-icon">📥</span>
+                    <span>结果输出</span>
+                </div>
+                <div class="sidebar-note">必须拖入并连接</div>
+            </div>
+        </div>
+
+        <!-- ===== 中间：画布 ===== -->
+        <div class="dag-canvas-wrapper">
+            <div class="canvas-toolbar">
+                <span class="text-muted small">从左侧拖入操作节点，连接端口构建处理流水线</span>
+                <div class="ms-auto d-flex gap-2">
+                    <button class="btn btn-sm btn-outline-secondary" id="btn-auto-layout">自动排列</button>
+                    <button class="btn btn-sm btn-outline-danger" id="btn-clear-canvas">清空画布</button>
+                </div>
+            </div>
+            <div class="dag-canvas" id="dag-canvas">
+                <div class="canvas-placeholder">从左侧拖入操作节点到此处</div>
+            </div>
+        </div>
+
+        <!-- ===== 右侧：配置面板 ===== -->
+        <div class="dag-config-panel" id="config-panel">
+            <div class="config-placeholder" id="config-placeholder">
+                <p class="text-muted text-center mb-0">点击节点配置操作</p>
+                <p class="text-muted text-center small">或将操作从左侧拖入画布</p>
+            </div>
+            <div class="config-content" id="config-content" style="display:none;">
+                <h6 class="config-title" id="config-title">配置节点</h6>
+                <div id="config-body" class="config-body"></div>
+                <div class="config-actions mt-2">
+                    <button class="btn btn-danger btn-sm" id="btn-delete-node">删除节点</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===== 底部操作栏 ===== -->
+    <div class="dag-bottom-bar">
+        <div class="d-flex align-items-center gap-3 w-100">
+            <span class="text-muted small" id="dag-status">就绪</span>
+            <span class="text-muted small" id="dag-node-count">节点: 0</span>
+            <span class="text-muted small" id="dag-edge-count">连接: 0</span>
+            <div class="ms-auto d-flex gap-2">
+                <button class="btn btn-outline-primary btn-sm" id="btn-dag-save">💾 保存</button>
+                <button class="btn btn-outline-secondary btn-sm" id="btn-dag-load">📂 加载</button>
+                <button class="btn btn-success" id="btn-dag-execute">▶ 执行流水线</button>
+                <button class="btn btn-info" id="btn-dag-gencode">📄 生成代码</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===== 上传文件弹窗 ===== -->
+    <div class="modal fade" id="upload-modal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title">上传文件源</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <input type="file" class="form-control" id="dag-file-input" accept=".xlsx,.xls,.csv" multiple>
+                        <small class="text-muted">支持 .xlsx, .xls, .csv，可多选</small>
+                        <small class="text-primary d-block" id="upload-multi-hint"></small>
+                    </div>
+                    <div class="mb-3" id="dag-existing-files" style="display:none;">
+                        <label class="form-label">或选择近期上传过的文件：</label>
+                        <div id="dag-existing-list" class="list-group list-group-flush"></div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                    <button type="button" class="btn btn-primary" id="btn-dag-upload-confirm" disabled>确认上传</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===== 结果弹窗 ===== -->
+    <div class="modal fade" id="dag-result-modal" tabindex="-1">
+        <div class="modal-dialog modal-xl">
+            <div class="modal-content">
+                <div class="modal-header bg-success text-white">
+                    <h5 class="modal-title">处理完成</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-success">
+                        <strong>结果文件：</strong><span id="dag-result-filename"></span><br>
+                        <strong>数据量：</strong><span id="dag-result-rows"></span> 行，<span id="dag-result-cols"></span> 列
+                    </div>
+                    <ul class="nav nav-tabs mb-2">
+                        <li class="nav-item">
+                            <button class="nav-link active" data-dag-tab="preview" type="button">结果预览</button>
+                        </li>
+                        <li class="nav-item">
+                            <button class="nav-link" data-dag-tab="code" type="button">Python 代码</button>
+                        </li>
+                    </ul>
+                    <div id="dag-result-preview" class="table-responsive" style="max-height:350px;overflow-y:auto;">
+                        <p class="text-muted">处理完成后显示结果预览</p>
+                    </div>
+                    <div id="dag-result-code" style="display:none;">
+                        <pre class="bg-dark text-light p-3 rounded" style="max-height:350px;overflow-y:auto;font-size:13px;"><code id="dag-code-preview"></code></pre>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">关闭</button>
+                    <button type="button" class="btn btn-primary" id="btn-dag-download-result">下载结果Excel</button>
+                    <button type="button" class="btn btn-success" id="btn-dag-download-code">下载Python代码</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===== 保存流水线弹窗 ===== -->
+    <div class="modal fade" id="save-pipeline-modal" tabindex="-1">
+        <div class="modal-dialog modal-sm">
+            <div class="modal-content">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title">保存流水线</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-2">
+                        <label class="form-label">流水线名称：</label>
+                        <input type="text" class="form-control" id="pipeline-save-name" placeholder="例如：月度销售处理流程">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                    <button type="button" class="btn btn-primary" id="btn-pipeline-save-confirm">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===== 加载流水线弹窗 ===== -->
+    <div class="modal fade" id="load-pipeline-modal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header bg-info text-white">
+                    <h5 class="modal-title">加载流水线</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div id="pipeline-list" class="list-group list-group-flush" style="max-height:300px;overflow-y:auto;">
+                        <div class="text-muted text-center py-2">加载中...</div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jsPlumb/2.15.6/js/jsplumb.min.js"></script>
+    <script src="{{ url_for('static', filename='js/dag.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/pipeline_io.js') }}"></script>
+</body>
+</html>
