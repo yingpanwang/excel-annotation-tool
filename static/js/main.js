@@ -9,11 +9,65 @@ let operations = [];
 let resultData = null;
 let codeData = null;
 
+// ===== 统一通知与错误处理 =====
+
+// 显示 toast 通知（替代 alert，能显示较长文本，自动消失）
+// type: success | danger | warning | info
+function showNotify(msg, type) {
+    type = type || 'info';
+    const bgMap = { success: 'text-bg-success', danger: 'text-bg-danger', warning: 'text-bg-warning', info: 'text-bg-info' };
+    const iconMap = { success: '✓', danger: '✕', warning: '⚠', info: 'ℹ' };
+    const id = 'toast-' + Date.now();
+    const html = '<div id="' + id + '" class="toast ' + (bgMap[type] || 'text-bg-info') + '" role="alert" style="min-width: 300px; max-width: 450px;">' +
+        '<div class="d-flex">' +
+        '<div class="toast-body"><strong>' + (iconMap[type] || 'ℹ') + '</strong> ' + escapeHtml(msg) + '</div>' +
+        '<button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>' +
+        '</div></div>';
+    $('#toast-container').append(html);
+    const el = document.getElementById(id);
+    const toast = new bootstrap.Toast(el, { delay: type === 'danger' ? 8000 : 4000 });
+    toast.show();
+    // 隐藏后自动移除 DOM
+    el.addEventListener('hidden.bs.toast', function() { el.remove(); });
+}
+
+function escapeHtml(str) {
+    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// 从 AJAX 的 xhr 中提取后端返回的具体错误信息
+// 后端统一返回 {"error": "具体原因"}，这里优先取它
+function extractAjaxError(xhr, defaultMsg) {
+    defaultMsg = defaultMsg || '请求失败';
+    // 优先从 responseJSON.error 取（后端 jsonify 的结果）
+    if (xhr.responseJSON && xhr.responseJSON.error) {
+        return xhr.responseJSON.error;
+    }
+    // 尝试解析 responseText
+    if (xhr.responseText) {
+        try {
+            const parsed = JSON.parse(xhr.responseText);
+            if (parsed && parsed.error) return parsed.error;
+            if (parsed && parsed.message) return parsed.message;
+        } catch (e) {
+            // responseText 不是 JSON（可能是 HTML 错误页），截取前 200 字符
+            const text = xhr.responseText.trim();
+            if (text.length > 0 && text.length < 300) return text;
+        }
+    }
+    // 最后用 HTTP 状态码 + 默认信息
+    const status = xhr.status || 0;
+    if (status === 0) return defaultMsg + '（无法连接服务器，请检查服务是否启动）';
+    if (status === 500) return defaultMsg + '（服务器内部错误）';
+    return defaultMsg + '（HTTP ' + status + '）';
+}
+
 $(document).ready(function() {
     bindEvents();
     // 延迟加载操作列表，确保页面完全渲染
     setTimeout(function() {
         loadOperations();
+        loadRecentFiles();
     }, 100);
 });
 
@@ -68,7 +122,7 @@ function loadOperations() {
         },
         error: function(xhr, status, error) {
             console.error('加载操作类型失败:', error);
-            alert('加载操作类型失败，请刷新页面重试');
+            showNotify('加载操作类型失败: ' + extractAjaxError(xhr, '加载失败') + '，请刷新页面重试', 'danger');
         }
     });
 }
@@ -133,6 +187,14 @@ function getAccumulatedColumns() {
             }
         } else if (op.type === 'modify_column') {
             // 修改列值：列名不变
+        } else if (op.type === 'regression') {
+            // 回归预测：新增预测列
+            const predCol = op.pred_column || (op.target_column + '_预测');
+            if (cols.indexOf(predCol) === -1) cols.push(predCol);
+        } else if (op.type === 'kmeans_cluster') {
+            // 聚类：新增标签列
+            const labelCol = op.label_column || '聚类标签';
+            if (cols.indexOf(labelCol) === -1) cols.push(labelCol);
         }
     });
     return cols;
@@ -380,6 +442,48 @@ function showOperationConfig(opType) {
             configHtml += '<button type="button" class="btn btn-sm btn-outline-success mt-1" id="btn-add-agg">+ 添加聚合</button>';
             configHtml += '</div>';
             break;
+
+        case 'regression':
+            // 回归预测
+            configHtml = '<div class="mb-3">';
+            configHtml += '<label class="form-label">自变量列（特征，可多选）：</label>';
+            configHtml += '<select class="form-select" id="op-feature-columns" multiple size="5">';
+            configHtml += getAccumulatedColumns().map(function(c) { return '<option value="' + c + '">' + c + '</option>'; }).join('');
+            configHtml += '</select>';
+            configHtml += '<small class="text-muted">选择一个或多个数值列作为自变量 X</small>';
+            configHtml += '</div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">因变量列（目标 Y）：</label>';
+            configHtml += getColumnInput('op-target-column', true);
+            configHtml += '</div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">预测值列名：</label>';
+            configHtml += '<input type="text" class="form-control" id="op-pred-column" placeholder="留空则自动命名（目标列_预测）">';
+            configHtml += '</div>';
+            configHtml += '<div class="form-check mb-3">';
+            configHtml += '<input type="checkbox" class="form-check-input" id="op-show-info" checked>';
+            configHtml += '<label class="form-check-label" for="op-show-info">输出模型信息（R²、系数、截距）到控制台</label>';
+            configHtml += '</div>';
+            break;
+
+        case 'kmeans_cluster':
+            // K-Means 聚类
+            configHtml = '<div class="mb-3">';
+            configHtml += '<label class="form-label">聚类特征列（可多选）：</label>';
+            configHtml += '<select class="form-select" id="op-feature-columns" multiple size="5">';
+            configHtml += getAccumulatedColumns().map(function(c) { return '<option value="' + c + '">' + c + '</option>'; }).join('');
+            configHtml += '</select>';
+            configHtml += '<small class="text-muted">选择用于聚类的数值列，会自动标准化</small>';
+            configHtml += '</div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">聚类数量 K：</label>';
+            configHtml += '<input type="number" class="form-control" id="op-n-clusters" value="3" min="2" max="20">';
+            configHtml += '</div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">聚类标签列名：</label>';
+            configHtml += '<input type="text" class="form-control" id="op-label-column" value="聚类标签" placeholder="聚类标签">';
+            configHtml += '</div>';
+            break;
     }
 
     container.html(configHtml);
@@ -462,7 +566,7 @@ function addAggRow() {
 function uploadFiles() {
     const fileInput = $('#file-input')[0];
     if (!fileInput.files || fileInput.files.length === 0) {
-        alert('请选择文件');
+        showNotify('请选择文件', 'warning');
         return;
     }
 
@@ -493,19 +597,102 @@ function uploadFiles() {
                 renderFileList();
                 fileInput.value = '';
                 btn.text('上传文件');
-                // 统计本次新增数量
-                var newCount = response.files.length - (uploadedFiles.length - response.files.length);
-                alert('上传成功！当前共 ' + response.files.length + ' 个文件');
+                showNotify('上传成功！当前共 ' + response.files.length + ' 个文件', 'success');
+                // 上传后刷新最近文件列表
+                loadRecentFiles();
             } else {
-                alert('上传失败: ' + response.error);
+                showNotify('上传失败: ' + (response.error || '未知错误'), 'danger');
             }
         },
         error: function(xhr, status, error) {
-            alert('上传失败: ' + error);
+            showNotify('上传失败: ' + extractAjaxError(xhr, '上传失败'), 'danger');
             console.error(xhr.responseText);
         },
         complete: function() {
             btn.prop('disabled', false).text('上传文件');
+        }
+    });
+}
+
+// ===== 最近上传过的文件：列表展示 + 一键选用 =====
+
+// 拉取 uploads 目录中最近修改的 5 个文件，渲染到"最近文件"区块
+function loadRecentFiles() {
+    $.ajax({
+        url: '/recent_files',
+        type: 'GET',
+        success: function(response) {
+            renderRecentFiles(response.files || []);
+        },
+        error: function(xhr) {
+            // 静默失败，不影响主流程
+            console.warn('加载最近文件失败:', extractAjaxError(xhr, '加载失败'));
+        }
+    });
+}
+
+function renderRecentFiles(files) {
+    const section = $('#recent-files-section');
+    const list = $('#recent-files-list');
+    list.empty();
+
+    if (!files || files.length === 0) {
+        section.hide();
+        return;
+    }
+
+    section.show();
+    files.forEach(function(f) {
+        // 已在当前会话里的文件标记一下，避免重复加入
+        const inSession = uploadedFiles.some(function(uf) { return uf.filename === f.filename; });
+        const displayName = f.original_name || f.filename;
+        const shortName = displayName.length > 20 ? displayName.substring(0, 18) + '...' : displayName;
+
+        const item = $('<button type="button" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center py-2"></button>');
+        const left = $('<div class="text-start"></div>');
+        left.append('<div class="small fw-bold">' + escapeHtml(shortName) + '</div>');
+        left.append('<div class="small text-muted">' + f.rows + ' 行 · ' + f.column_count + ' 列 · ' + (f.mtime || '') + '</div>');
+        item.append(left);
+
+        if (inSession) {
+            item.append('<span class="badge bg-success">已加入</span>');
+            item.prop('disabled', true).addClass('disabled');
+        } else {
+            item.append('<span class="badge bg-primary">使用</span>');
+        }
+
+        item.on('click', function() {
+            if (inSession) return;
+            useExistingFile(f.filename);
+        });
+        list.append(item);
+    });
+}
+
+// 把 uploads 中已有的文件加入当前会话
+function useExistingFile(filename) {
+    $.ajax({
+        url: '/use_existing_file',
+        type: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify({
+            filename: filename,
+            session_id: sessionId
+        }),
+        success: function(response) {
+            if (response.success) {
+                sessionId = response.session_id;
+                uploadedFiles = response.files;
+                renderFileList();
+                // 刷新最近文件列表（把刚加入的标记为"已加入"）
+                loadRecentFiles();
+                showNotify(response.message || '已加入会话', 'success');
+            } else {
+                showNotify('加入失败: ' + (response.error || '未知错误'), 'danger');
+            }
+        },
+        error: function(xhr) {
+            showNotify('加入失败: ' + extractAjaxError(xhr, '加入失败'), 'danger');
         }
     });
 }
@@ -564,6 +751,7 @@ function previewFile(filename) {
         dataType: 'json',
         success: function(response) {
             if (response.error) {
+                showNotify('预览失败: ' + response.error, 'danger');
                 console.error('预览失败: ' + response.error);
                 return;
             }
@@ -576,6 +764,8 @@ function previewFile(filename) {
             }
         },
         error: function(xhr, status, error) {
+            const msg = extractAjaxError(xhr, '预览失败');
+            showNotify('预览文件失败: ' + msg, 'danger');
             console.error('Preview error:', error, xhr.responseText);
         }
     });
@@ -678,12 +868,15 @@ function deleteFile(filename) {
                 }
                 renderFileList();
                 renderPreviewTabs();
+                showNotify('文件已删除', 'success');
+                // 删除后刷新最近文件列表
+                loadRecentFiles();
             } else {
-                alert('删除失败: ' + response.error);
+                showNotify('删除失败: ' + (response.error || '未知错误'), 'danger');
             }
         },
         error: function(xhr, status, error) {
-            alert('删除失败: ' + error);
+            showNotify('删除失败: ' + extractAjaxError(xhr, '删除失败'), 'danger');
         }
     });
 }
@@ -691,7 +884,7 @@ function deleteFile(filename) {
 function addOperation() {
     const opType = $('#operation-type').val();
     if (!opType) {
-        alert('请选择操作类型');
+        showNotify('请选择操作类型', 'warning');
         return;
     }
 
@@ -701,7 +894,7 @@ function addOperation() {
         case 'rename_column':
             const col = $('#op-column').val();
             const newName = $('#op-new-name').val();
-            if (!col || !newName) { alert('请填写完整的配置信息'); return; }
+            if (!col || !newName) { showNotify('请填写完整的配置信息', 'warning'); return; }
             operation.column = col;
             operation.new_name = newName;
             operation.description = '重命名列: ' + col + ' -> ' + newName;
@@ -709,7 +902,7 @@ function addOperation() {
 
         case 'delete_column':
             const cols = $('#op-columns').val();
-            if (!cols || cols.length === 0) { alert('请选择要删除的列'); return; }
+            if (!cols || cols.length === 0) { showNotify('请选择要删除的列', 'warning'); return; }
             operation.columns = cols;
             operation.description = '删除列: ' + cols.join(', ');
             break;
@@ -718,7 +911,7 @@ function addOperation() {
             const fcol = $('#op-column').val();
             const cond = $('#op-condition').val();
             const val = $('#op-value').val();
-            if (!fcol || !val) { alert('请填写完整的配置信息'); return; }
+            if (!fcol || !val) { showNotify('请填写完整的配置信息', 'warning'); return; }
             operation.column = fcol;
             operation.condition = cond;
             operation.value = val;
@@ -728,12 +921,12 @@ function addOperation() {
         case 'calculate_column':
             const newCol = $('#op-new-column').val();
             const calcType = $('#op-calc-type').val();
-            if (!newCol) { alert('请填写新列名称'); return; }
+            if (!newCol) { showNotify('请填写新列名称', 'warning'); return; }
             operation.new_column = newCol;
             operation.calc_type = calcType;
             if (calcType === 'formula') {
                 const formula = $('#op-formula').val();
-                if (!formula) { alert('请填写计算公式'); return; }
+                if (!formula) { showNotify('请填写计算公式', 'warning'); return; }
                 operation.formula = formula;
                 operation.description = '计算新列: ' + newCol + ' = ' + formula;
             } else {
@@ -745,14 +938,14 @@ function addOperation() {
 
         case 'modify_column':
             const mcol = $('#op-column').val();
-            if (!mcol) { alert('请选择要修改的列'); return; }
+            if (!mcol) { showNotify('请选择要修改的列', 'warning'); return; }
             operation.column = mcol;
             const mtype = $('#op-modify-type').val();
             operation.modify_type = mtype;
             if (mtype === 'replace') {
                 const find = $('#op-find').val();
                 const replace = $('#op-replace').val();
-                if (find === '') { alert('请输入查找内容'); return; }
+                if (find === '') { showNotify('请输入查找内容', 'warning'); return; }
                 operation.find = find;
                 operation.replace = replace;
                 operation.description = '修改列 ' + mcol + ': 替换 ' + find + ' -> ' + replace;
@@ -763,7 +956,7 @@ function addOperation() {
                 const condCol = $('#op-cond-column').val();
                 const condExpr = $('#op-cond-expr').val();
                 const condVal = $('#op-cond-value').val();
-                if (!condCol || !condExpr) { alert('请填写条件信息'); return; }
+                if (!condCol || !condExpr) { showNotify('请填写条件信息', 'warning'); return; }
                 operation.cond_column = condCol;
                 operation.cond_expr = condExpr;
                 operation.cond_value = condVal;
@@ -772,11 +965,11 @@ function addOperation() {
             break;
 
         case 'merge_files':
-            if (uploadedFiles.length < 2) { alert('请先上传至少2个文件'); return; }
+            if (uploadedFiles.length < 2) { showNotify('请先上传至少2个文件', 'warning'); return; }
             const secondFile = $('#op-second-file').val();
             const mergeType = $('#op-merge-type').val();
             const mergeCol = $('#op-merge-column').val();
-            if (!secondFile || !mergeCol) { alert('请填写完整的配置信息'); return; }
+            if (!secondFile || !mergeCol) { showNotify('请填写完整的配置信息', 'warning'); return; }
             operation.second_file = secondFile;
             operation.merge_type = mergeType;
             operation.merge_column = mergeCol;
@@ -785,9 +978,9 @@ function addOperation() {
 
         case 'group_by':
             const groupCols = $('#op-group-columns').val();
-            if (!groupCols || groupCols.length === 0) { alert('请选择至少一个分组列'); return; }
+            if (!groupCols || groupCols.length === 0) { showNotify('请选择至少一个分组列', 'warning'); return; }
             const aggRows = $('#agg-config-list .row');
-            if (aggRows.length === 0) { alert('请至少添加一个聚合配置'); return; }
+            if (aggRows.length === 0) { showNotify('请至少添加一个聚合配置', 'warning'); return; }
             const aggConfig = [];
             let aggDesc = [];
             aggRows.each(function() {
@@ -800,10 +993,35 @@ function addOperation() {
                     aggDesc.push(col + '.' + (funcNames[func] || func));
                 }
             });
-            if (aggConfig.length === 0) { alert('请填写完整的聚合配置'); return; }
+            if (aggConfig.length === 0) { showNotify('请填写完整的聚合配置', 'warning'); return; }
             operation.group_columns = groupCols;
             operation.agg_config = aggConfig;
             operation.description = '分组[' + groupCols.join(',') + '] 聚合: ' + aggDesc.join(', ');
+            break;
+
+        case 'regression':
+            const featCols = $('#op-feature-columns').val();
+            const targetCol = $('#op-target-column').val();
+            const predCol = $('#op-pred-column').val().trim();
+            const showInfo = $('#op-show-info').is(':checked');
+            if (!featCols || featCols.length === 0) { showNotify('请选择至少一个自变量列', 'warning'); return; }
+            if (!targetCol) { showNotify('请选择因变量列', 'warning'); return; }
+            operation.feature_columns = featCols;
+            operation.target_column = targetCol;
+            operation.pred_column = predCol;
+            operation.show_model_info = showInfo;
+            operation.description = '回归预测: ' + featCols.join('+') + ' -> ' + targetCol;
+            break;
+
+        case 'kmeans_cluster':
+            const kmFeatCols = $('#op-feature-columns').val();
+            const nClusters = parseInt($('#op-n-clusters').val()) || 3;
+            const labelCol = $('#op-label-column').val().trim() || '聚类标签';
+            if (!kmFeatCols || kmFeatCols.length === 0) { showNotify('请选择至少一个聚类特征列', 'warning'); return; }
+            operation.feature_columns = kmFeatCols;
+            operation.n_clusters = nClusters;
+            operation.label_column = labelCol;
+            operation.description = 'K-Means聚类(K=' + nClusters + '): ' + kmFeatCols.join('+');
             break;
     }
 
@@ -812,7 +1030,7 @@ function addOperation() {
     // 清空当前操作配置，准备添加下一个操作
     $('#operation-type').val('');
     $('#operation-config').hide().empty();
-    alert('操作已添加！可继续添加下一个操作（可用列已更新）');
+    showNotify('操作已添加！可继续添加下一个操作（可用列已更新）', 'success');
 }
 
 function renderOperations() {
@@ -851,11 +1069,11 @@ function renderOperations() {
 
 function processFiles() {
     if (operations.length === 0) {
-        alert('请先添加操作');
+        showNotify('请先添加操作', 'warning');
         return;
     }
     if (uploadedFiles.length === 0) {
-        alert('请先上传文件');
+        showNotify('请先上传文件', 'warning');
         return;
     }
 
@@ -875,14 +1093,16 @@ function processFiles() {
             if (response.success) {
                 resultData = response;
                 codeData = response.code;
+                showNotify('处理完成！生成 ' + response.result_rows + ' 行 × ' + response.result_cols + ' 列', 'success');
                 showResult(response);
             } else {
-                alert('处理失败: ' + response.error);
+                showNotify('处理失败: ' + (response.error || '未知错误'), 'danger');
             }
         },
         error: function(xhr, status, error) {
-            alert('处理失败: ' + error);
-            console.error(xhr.responseText);
+            const msg = extractAjaxError(xhr, '处理失败');
+            showNotify('处理失败: ' + msg, 'danger');
+            console.error('Process error:', xhr.responseText);
         },
         complete: function() {
             btn.prop('disabled', false).text('开始处理');
@@ -946,12 +1166,12 @@ function showResult(data) {
 }
 
 function downloadResult() {
-    if (!resultData) { alert('没有可下载的结果'); return; }
+    if (!resultData) { showNotify('没有可下载的结果', 'warning'); return; }
     window.location.href = '/download_result';
 }
 
 function downloadCode() {
-    if (!codeData) { alert('没有可下载的代码'); return; }
+    if (!codeData) { showNotify('没有可下载的代码', 'warning'); return; }
     const blob = new Blob([codeData], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -985,7 +1205,13 @@ function resetPage() {
                 $('#file-input').val('');
                 $('#btn-upload').prop('disabled', false);
                 $('#result-modal').modal('hide');
+                showNotify('已重置，可重新开始', 'info');
+            } else {
+                showNotify('重置失败: ' + (response.error || '未知错误'), 'danger');
             }
+        },
+        error: function(xhr) {
+            showNotify('重置失败: ' + extractAjaxError(xhr, '重置失败'), 'danger');
         }
     });
 }
