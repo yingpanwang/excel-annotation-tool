@@ -9,6 +9,9 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 <body>
+    <!-- 全局通知容器（toast） -->
+    <div class="toast-container position-fixed top-0 end-0 p-3" style="z-index: 9999;" id="toast-container"></div>
+
     <div class="container-fluid">
         <!-- 顶部导航 -->
         <nav class="navbar navbar-dark bg-primary mb-4">

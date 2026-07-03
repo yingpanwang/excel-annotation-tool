@@ -19,6 +19,36 @@ Config.init_folders()
 user_sessions = {}
 
 
+# ===== 全局错误处理：确保所有错误都返回 JSON，前端能拿到具体原因 =====
+@app.errorhandler(400)
+def bad_request(e):
+    msg = e.description if hasattr(e, 'description') else str(e)
+    return jsonify({'error': msg}), 400
+
+
+@app.errorhandler(404)
+def not_found(e):
+    return jsonify({'error': '请求的资源不存在: ' + str(e.description if hasattr(e, 'description') else e)}), 404
+
+
+@app.errorhandler(413)
+def too_large(e):
+    return jsonify({'error': '上传文件过大，请压缩或减少文件大小'}), 413
+
+
+@app.errorhandler(500)
+def server_error(e):
+    msg = e.description if hasattr(e, 'description') else str(e)
+    return jsonify({'error': '服务器内部错误: ' + str(msg)}), 500
+
+
+@app.errorhandler(Exception)
+def handle_unexpected(e):
+    import traceback
+    traceback.print_exc()
+    return jsonify({'error': '处理出错: ' + str(e)}), 500
+
+
 def safe_filename(filename):
     """生成安全的文件名，保留中文字符"""
     # 分离文件名和扩展名
