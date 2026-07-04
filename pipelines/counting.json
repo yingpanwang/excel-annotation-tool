@@ -1,0 +1,47 @@
+{
+  "label": "counting",
+  "saved_at": "2026-07-03 17:56:24",
+  "nodes": [
+    {
+      "id": "node-1",
+      "type": "file_source",
+      "config": {},
+      "configured": true,
+      "x": 258,
+      "y": 72
+    },
+    {
+      "id": "node-2",
+      "type": "calculate_column",
+      "config": {
+        "new_column": "counting",
+        "calc_type": "formula",
+        "formula": "`销售数量`*",
+        "function": "sum",
+        "target_column": ""
+      },
+      "configured": true,
+      "x": 300,
+      "y": 260
+    },
+    {
+      "id": "node-3",
+      "type": "output",
+      "config": {},
+      "configured": true,
+      "x": 350,
+      "y": 450
+    }
+  ],
+  "edges": [
+    {
+      "sourceId": "node-1",
+      "targetId": "node-2"
+    },
+    {
+      "sourceId": "node-2",
+      "targetId": "node-3"
+    }
+  ],
+  "main_file": "测试数据_中文列名_11.csv"
+}

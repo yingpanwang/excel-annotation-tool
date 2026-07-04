@@ -1,0 +1,88 @@
+{
+  "label": "聚类和预测",
+  "saved_at": "2026-07-04 10:12:37",
+  "nodes": [
+    {
+      "id": "node-1",
+      "type": "file_source",
+      "config": {},
+      "configured": true,
+      "x": 347,
+      "y": 97
+    },
+    {
+      "id": "node-2",
+      "type": "calculate_column",
+      "config": {
+        "new_column": "q",
+        "calc_type": "formula",
+        "formula": "`销售数量`*`销售单价`",
+        "function": "sum",
+        "target_column": ""
+      },
+      "configured": true,
+      "x": 360,
+      "y": 250
+    },
+    {
+      "id": "node-3",
+      "type": "kmeans_cluster",
+      "config": {
+        "feature_columns": [
+          "销售数量",
+          "销售单价",
+          "q"
+        ],
+        "n_clusters": 3,
+        "label_column": "聚类标签",
+        "custom_labels": "高,中,低"
+      },
+      "configured": true,
+      "x": 360,
+      "y": 410
+    },
+    {
+      "id": "node-4",
+      "type": "output",
+      "config": {},
+      "configured": true,
+      "x": 400,
+      "y": 700
+    },
+    {
+      "id": "node-5",
+      "type": "regression",
+      "config": {
+        "feature_columns": [
+          "销售日期",
+          "销售区域"
+        ],
+        "target_column": "销售数量",
+        "pred_column": "",
+        "show_info": true
+      },
+      "configured": true,
+      "x": 390,
+      "y": 550
+    }
+  ],
+  "edges": [
+    {
+      "sourceId": "node-1",
+      "targetId": "node-2"
+    },
+    {
+      "sourceId": "node-2",
+      "targetId": "node-3"
+    },
+    {
+      "sourceId": "node-3",
+      "targetId": "node-5"
+    },
+    {
+      "sourceId": "node-5",
+      "targetId": "node-4"
+    }
+  ],
+  "main_file": "测试数据_中文列名_1.csv"
+}

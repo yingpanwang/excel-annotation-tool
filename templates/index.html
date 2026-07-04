@@ -17,16 +17,39 @@
         <nav class="navbar navbar-dark bg-primary mb-4">
             <div class="container-fluid">
                 <span class="navbar-brand mb-0 h1">📊 Excel标注处理工具</span>
-                <div class="d-flex">
+                <div class="d-flex align-items-center gap-2">
+                    <div class="btn-group btn-group-sm me-2">
+                        <a href="/" class="btn btn-light active">列表模式</a>
+                        <a href="/dag" class="btn btn-outline-light">DAG模式</a>
+                    </div>
                     <button class="btn btn-light btn-sm" id="btn-reset">重新开始</button>
                 </div>
             </div>
         </nav>
 
         <!-- 主内容区 -->
+        <!-- DAG模式入口 -->
+        <div class="alert alert-info d-flex align-items-center justify-content-between mb-3 py-2 px-3" role="alert" style="border-left: 4px solid #0d6efd;">
+            <div class="d-flex align-items-center gap-2">
+                <span style="font-size:24px;">🚀</span>
+                <span><strong>新模式：</strong>拖拽式 DAG 可视化流水线编辑器 — 拖拽操作节点、连线构建处理流程，所见即所得</span>
+            </div>
+            <a href="/dag" class="btn btn-primary btn-sm px-4 flex-shrink-0">
+                ▶ 进入 DAG 模式
+            </a>
+        </div>
         <div class="row">
-            <!-- 左侧：文件上传和操作配置 -->
+            <!-- 左侧入口 -->
             <div class="col-md-4">
+                <!-- DAG入口卡片 -->
+                <div class="card mb-3 border-primary" style="border-width:2px;">
+                    <div class="card-body text-center p-3">
+                        <div style="font-size:32px;">🎨</div>
+                        <h6 class="mt-2">拖拽式流水线编辑器</h6>
+                        <p class="text-muted small mb-2">拖拽操作节点 → 连线 → 配置 → 一键执行</p>
+                        <a href="/dag" class="btn btn-primary btn-sm w-100">进入 DAG 模式</a>
+                    </div>
+                </div>
                 <!-- 步骤1：上传文件 -->
                 <div class="card mb-3" id="step-upload">
                     <div class="card-header bg-primary text-white">

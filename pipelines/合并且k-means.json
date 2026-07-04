@@ -1,0 +1,67 @@
+{
+  "label": "合并且k-means",
+  "saved_at": "2026-07-04 09:44:23",
+  "nodes": [
+    {
+      "id": "node-1",
+      "type": "file_source",
+      "config": {},
+      "configured": true,
+      "x": 180,
+      "y": 90
+    },
+    {
+      "id": "node-2",
+      "type": "calculate_column",
+      "config": {
+        "new_column": "q",
+        "calc_type": "formula",
+        "formula": "`销售数量`*`销售单价`",
+        "function": "sum",
+        "target_column": ""
+      },
+      "configured": true,
+      "x": 160,
+      "y": 290
+    },
+    {
+      "id": "node-3",
+      "type": "output",
+      "config": {},
+      "configured": true,
+      "x": 310,
+      "y": 670
+    },
+    {
+      "id": "node-4",
+      "type": "kmeans_cluster",
+      "config": {
+        "feature_columns": [
+          "销售数量",
+          "销售单价"
+        ],
+        "n_clusters": 3,
+        "label_column": "聚类标签",
+        "custom_labels": "高,中,低"
+      },
+      "configured": true,
+      "x": 150,
+      "y": 500
+    }
+  ],
+  "edges": [
+    {
+      "sourceId": "node-1",
+      "targetId": "node-2"
+    },
+    {
+      "sourceId": "node-2",
+      "targetId": "node-4"
+    },
+    {
+      "sourceId": "node-4",
+      "targetId": "node-3"
+    }
+  ],
+  "main_file": "测试数据_中文列名.csv"
+}

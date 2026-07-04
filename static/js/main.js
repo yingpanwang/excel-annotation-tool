@@ -480,8 +480,28 @@ function showOperationConfig(opType) {
             configHtml += '<input type="number" class="form-control" id="op-n-clusters" value="3" min="2" max="20">';
             configHtml += '</div>';
             configHtml += '<div class="mb-3">';
-            configHtml += '<label class="form-label">聚类标签列名：</label>';
-            configHtml += '<input type="text" class="form-control" id="op-label-column" value="聚类标签" placeholder="聚类标签">';
+            configHtml += '<label class="form-label">集群标签列名：</label>';
+            configHtml += '<input type="text" class="form-control" id="op-label-column" value="集群标签" placeholder="集群标签">';
+            configHtml += '</div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">自定义标签名（逗号分隔，可选）：</label>';
+            configHtml += '<input type="text" class="form-control" id="op-custom-labels" placeholder="例如: 高,中,低 或 优,良,差">';
+            configHtml += '<small class="text-muted">留空则使用默认标签名「簇0」「簇1」...</small>';
+            configHtml += '</div>';
+            break;
+
+        case 'map_values':
+            configHtml = '<div class="mb-3">';
+            configHtml += '<label class="form-label">选择要映射的列：</label>';
+            configHtml += getColumnInput('op-column', true);
+            configHtml += '</div>';
+            configHtml += '<div class="mb-3">';
+            configHtml += '<label class="form-label">键值对映射：</label>';
+            configHtml += '<small class="text-muted d-block mb-1">原始值 → 映射后的值（未匹配的保持原值）</small>';
+            configHtml += '<div id="kv-pairs-container">';
+            configHtml += '<div class="input-group input-group-sm mb-1"><span class="input-group-text">1.</span><input type="text" class="form-control kv-key" placeholder="原始值"><span class="input-group-text">→</span><input type="text" class="form-control kv-value" placeholder="映射为"></div>';
+            configHtml += '</div>';
+            configHtml += '<button type="button" class="btn btn-sm btn-outline-success mt-1" id="btn-add-kv">+ 添加映射</button>';
             configHtml += '</div>';
             break;
     }
@@ -491,7 +511,7 @@ function showOperationConfig(opType) {
 
     // 绑定列名按钮点击事件
     setTimeout(function() {
-        $('.column-btn').on('click', function() {
+        $('.column-btn').off('click').on('click', function() {
             const colName = $(this).data('col');
             const isChinese = /[\u4e00-\u9fa5]/.test(colName);
             const isSpecial = /[^a-zA-Z0-9_]/.test(colName);
@@ -505,7 +525,7 @@ function showOperationConfig(opType) {
         });
 
         // 绑定计算方式切换事件
-        $('#op-calc-type').on('change', function() {
+        $('#op-calc-type').off('change').on('change', function() {
             const ct = $(this).val();
             if (ct === 'formula') {
                 $('#formula-input').show();
@@ -518,10 +538,23 @@ function showOperationConfig(opType) {
 
         // 绑定 group_by 的添加聚合按钮
         $('#btn-add-agg').off('click').on('click', addAggRow);
-        // 默认添加一行
         if ($('#agg-config-list').children().length === 0) {
             addAggRow();
         }
+
+        // 绑定 map_values 的添加映射按钮
+        $('#btn-add-kv').off('click').on('click', function() {
+            const list = $('#kv-pairs-container');
+            const idx = list.children().length + 1;
+            const row = $('<div class="input-group input-group-sm mb-1">' +
+                '<span class="input-group-text">' + idx + '.</span>' +
+                '<input type="text" class="form-control kv-key" placeholder="原始值">' +
+                '<span class="input-group-text">→</span>' +
+                '<input type="text" class="form-control kv-value" placeholder="映射为">' +
+                '<button class="btn btn-outline-danger btn-sm" onclick="$(this).parent().remove()">×</button>' +
+                '</div>');
+            list.append(row);
+        });
     }, 50);
 }
 
@@ -1017,11 +1050,28 @@ function addOperation() {
             const kmFeatCols = $('#op-feature-columns').val();
             const nClusters = parseInt($('#op-n-clusters').val()) || 3;
             const labelCol = $('#op-label-column').val().trim() || '聚类标签';
+            const customLabels = $('#op-custom-labels').val().trim() || '';
             if (!kmFeatCols || kmFeatCols.length === 0) { showNotify('请选择至少一个聚类特征列', 'warning'); return; }
             operation.feature_columns = kmFeatCols;
             operation.n_clusters = nClusters;
             operation.label_column = labelCol;
-            operation.description = 'K-Means聚类(K=' + nClusters + '): ' + kmFeatCols.join('+');
+            operation.custom_labels = customLabels;
+            operation.description = 'K-Means聚类(K=' + nClusters + '): ' + kmFeatCols.join('+') + (customLabels ? ' [' + customLabels + ']' : '');
+            break;
+
+        case 'map_values':
+            const mvCol = $('#op-column').val();
+            if (!mvCol) { showNotify('请选择要映射的列', 'warning'); return; }
+            const kvPairs = [];
+            $('#kv-pairs-container .input-group').each(function() {
+                const key = $(this).find('.kv-key').val() || '';
+                const value = $(this).find('.kv-value').val() || '';
+                if (key) kvPairs.push({ key: key, value: value });
+            });
+            if (kvPairs.length === 0) { showNotify('请至少添加一个映射键值对', 'warning'); return; }
+            operation.column = mvCol;
+            operation.kv_pairs = kvPairs;
+            operation.description = '列值映射: ' + mvCol + ' (' + kvPairs.length + '对)';
             break;
     }
 
