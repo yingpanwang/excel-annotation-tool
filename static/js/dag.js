@@ -736,7 +736,7 @@ function renderOutputConfig(node) {
 }
 
 function renderRenameConfig(node) {
-    const cols = getAvailableColumns();
+    const cols = getAvailableColumns(node.id);
     const html = `
         <div class="mb-2">
             <label class="form-label">列名：</label>
@@ -753,7 +753,7 @@ function renderRenameConfig(node) {
 }
 
 function renderDeleteConfig(node) {
-    const cols = getAvailableColumns();
+    const cols = getAvailableColumns(node.id);
     const selected = node.config.columns || [];
     const html = `
         <div class="mb-2">
@@ -767,7 +767,7 @@ function renderDeleteConfig(node) {
 }
 
 function renderFilterConfig(node) {
-    const cols = getAvailableColumns();
+    const cols = getAvailableColumns(node.id);
     const conditions = [
         { v: '>', l: '大于' },
         { v: '>=', l: '大于等于' },
@@ -801,7 +801,7 @@ function renderFilterConfig(node) {
 }
 
 function renderCalculateConfig(node) {
-    const cols = getAvailableColumns();
+    const cols = getAvailableColumns(node.id);
     const html = `
         <div class="mb-2">
             <label class="form-label">新列名称：</label>
@@ -846,15 +846,25 @@ function renderCalculateConfig(node) {
     });
 
     // 列按钮点击插入公式
-    $('#config-body').off('click', '.column-btn').on('click', '.column-btn', function() {
+    $('#config-body').off('click', '.column-btn').on('click', '.column-btn', function(e) {
+        e.preventDefault();
+        e.stopPropagation();
         const col = $(this).data('col');
-        const input = $('#cfg-formula');
-        input.val(input.val() + '`' + col + '`').focus();
+        const input = document.getElementById('cfg-formula');
+        if (input) {
+            // 使用原生 DOM API 避免触发 jQuery change 事件，
+            // 防止 change → collectConfigFromForm → updateNodeBadge
+            // → jsPlumb repaint 导致按钮消失
+            input.value += '`' + col + '`';
+            input.focus();
+            // 手动保存配置，确保公式立即同步到 node.config
+            collectConfigFromForm(node.id);
+        }
     });
 }
 
 function renderModifyConfig(node) {
-    const cols = getAvailableColumns();
+    const cols = getAvailableColumns(node.id);
     const html = `
         <div class="mb-2">
             <label class="form-label">选择要修改的列：</label>
@@ -927,7 +937,55 @@ function renderModifyConfig(node) {
 
 function renderMergeConfig(node) {
     const fileOpts = DAG.uploadedFiles.filter(function(f) { return f.filename !== DAG.mainFile; });
-    const cols = getAvailableColumns();
+    const leftCols = getAvailableColumns(node.id);
+
+    // 获取右表（第二个文件）的列
+    var rightCols = [];
+    var selectedSecond = node.config.second_file;
+    if (selectedSecond) {
+        var f2 = DAG.uploadedFiles.find(function(f) { return f.filename === selectedSecond; });
+        if (f2 && f2.columns) {
+            rightCols = f2.columns;
+        }
+    }
+
+    // 找出左右表共有的列（标记为推荐）
+    var commonCols = leftCols.filter(function(c) { return rightCols.indexOf(c) !== -1; });
+
+    // 构建合并列 select 的 option
+    var mergeColOptions = '<option value="">-- 请选择 --</option>';
+    if (leftCols.length > 0 || rightCols.length > 0) {
+        // 共有列（推荐）
+        if (commonCols.length > 0) {
+            mergeColOptions += '<optgroup label="══ 共有列（推荐） ══">';
+            commonCols.forEach(function(c) {
+                var sel = node.config.merge_column === c ? ' selected' : '';
+                mergeColOptions += '<option value="' + c + '"' + sel + '>' + c + '</option>';
+            });
+            mergeColOptions += '</optgroup>';
+        }
+        // 左表列
+        var leftOnly = leftCols.filter(function(c) { return commonCols.indexOf(c) === -1; });
+        if (leftOnly.length > 0) {
+            mergeColOptions += '<optgroup label="左表（主文件）">';
+            leftOnly.forEach(function(c) {
+                var sel = node.config.merge_column === c ? ' selected' : '';
+                mergeColOptions += '<option value="' + c + '"' + sel + '>' + c + '</option>';
+            });
+            mergeColOptions += '</optgroup>';
+        }
+        // 右表列
+        var rightOnly = rightCols.filter(function(c) { return commonCols.indexOf(c) === -1; });
+        if (rightOnly.length > 0) {
+            mergeColOptions += '<optgroup label="右表（第二个文件）">';
+            rightOnly.forEach(function(c) {
+                var sel = node.config.merge_column === c ? ' selected' : '';
+                mergeColOptions += '<option value="' + c + '"' + sel + '>' + c + '</option>';
+            });
+            mergeColOptions += '</optgroup>';
+        }
+    }
+
     const html = `
         <div class="mb-2">
             <label class="form-label">选择第二个文件：</label>
@@ -948,13 +1006,22 @@ function renderMergeConfig(node) {
         </div>
         <div class="mb-2">
             <label class="form-label">合并列：</label>
-            <input type="text" class="form-control" id="cfg-merge-column" value="${node.config.merge_column || ''}" placeholder="两个文件共有的列名">
+            <select class="form-select" id="cfg-merge-column">
+                ${mergeColOptions}
+            </select>
+            ${commonCols.length > 0 ? '<small class="text-success">✓ 检测到 ' + commonCols.length + ' 个共有列</small>' : (rightCols.length > 0 ? '<small class="text-warning">⚠ 未检测到共有列，请确认列名一致</small>' : '')}
         </div>`;
     $('#config-body').html(html);
+
+    // 切换第二个文件时刷新合并列选项
+    $('#cfg-second-file').off('change.merge').on('change.merge', function() {
+        node.config.second_file = $(this).val();
+        renderMergeConfig(node);
+    });
 }
 
 function renderGroupByConfig(node) {
-    const cols = getAvailableColumns();
+    const cols = getAvailableColumns(node.id);
     var groupSelected = node.config.group_columns || [];
     var aggConfig = node.config.agg_config || [];
     const html = `
@@ -981,7 +1048,7 @@ function renderGroupByConfig(node) {
 
 function renderAggList(node) {
     const list = $('#cfg-agg-list');
-    const cols = getAvailableColumns();
+    const cols = getAvailableColumns(node.id);
     list.empty();
     node.config.agg_config.forEach(function(agg, idx) {
         const row = $(`<div class="input-group input-group-sm mb-1 agg-row">
@@ -1030,7 +1097,7 @@ function collectAggConfig(node) {
 }
 
 function renderRegressionConfig(node) {
-    const cols = getAvailableColumns();
+    const cols = getAvailableColumns(node.id);
     const html = `
         <div class="mb-2">
             <label class="form-label">自变量（特征，多选）：</label>
@@ -1057,7 +1124,7 @@ function renderRegressionConfig(node) {
 }
 
 function renderKmeansConfig(node) {
-    const cols = getAvailableColumns();
+    const cols = getAvailableColumns(node.id);
     const html = `
         <div class="mb-2">
             <label class="form-label">聚类特征列（多选）：</label>
@@ -1082,7 +1149,7 @@ function renderKmeansConfig(node) {
 }
 
 function renderMapValuesConfig(node) {
-    const cols = getAvailableColumns();
+    const cols = getAvailableColumns(node.id);
     const kvPairs = node.config.kv_pairs || [];
     let html = `
         <div class="mb-2">
@@ -1142,19 +1209,109 @@ function collectKVPairs() {
 }
 
 // ===================================================================
-// 辅助：获取可用列（从文件源的前序节点推导）
+// 辅助：获取可用列（从文件源推导，并累积前序节点的列变化）
+// forNodeId: 可选，指定当前节点 id，只累积该节点之前（上游）的列变化
 // ===================================================================
-function getAvailableColumns() {
-    // 如果有文件源且已上传，使用其列
+function getAvailableColumns(forNodeId) {
+    // 获取文件源的基础列
     var fsrc = getFileSource();
+    var baseCols = [];
     if (fsrc && fsrc.config.columns && fsrc.config.columns.length > 0) {
-        return fsrc.config.columns;
+        baseCols = fsrc.config.columns.slice();
+    } else if (DAG.uploadedFiles.length > 0 && DAG.uploadedFiles[0].columns) {
+        baseCols = DAG.uploadedFiles[0].columns.slice();
+    } else {
+        return [];
     }
-    // 否则尝试从已上传文件中取
-    if (DAG.uploadedFiles.length > 0 && DAG.uploadedFiles[0].columns) {
-        return DAG.uploadedFiles[0].columns;
+
+    // 无文件源或无节点 id，直接返回基础列
+    if (!forNodeId || !fsrc) return baseCols;
+
+    // 遍历 DAG 链条，累积到目标节点之前的列变化
+    var cols = baseCols.slice();
+    var currentId = fsrc.id;
+
+    while (currentId) {
+        var edge = DAG.edges.find(function(e) { return e.sourceId === currentId; });
+        if (!edge) break;
+
+        var nextNode = DAG.nodes.get(edge.targetId);
+        if (!nextNode) break;
+
+        // 到达目标节点时停止（不包含目标节点自身的变更）
+        if (nextNode.id === forNodeId) break;
+        if (nextNode.type === 'output') break;
+
+        // 将该节点的列变更应用到 cols
+        applyColumnMutation(cols, nextNode);
+
+        currentId = nextNode.id;
     }
-    return [];
+
+    return cols;
+}
+
+// 将单个操作节点的列变化应用到 cols 数组（原地修改）
+function applyColumnMutation(cols, node) {
+    var config = node.config;
+    switch (node.type) {
+        case 'calculate_column':
+            if (config.new_column && cols.indexOf(config.new_column) === -1) {
+                cols.push(config.new_column);
+            }
+            break;
+        case 'rename_column':
+            var idx = cols.indexOf(config.column);
+            if (idx !== -1) {
+                cols[idx] = config.new_name;
+            } else if (config.new_name && cols.indexOf(config.new_name) === -1) {
+                cols.push(config.new_name);
+            }
+            break;
+        case 'delete_column':
+            if (config.columns) {
+                for (var i = cols.length - 1; i >= 0; i--) {
+                    if (config.columns.indexOf(cols[i]) !== -1) {
+                        cols.splice(i, 1);
+                    }
+                }
+            }
+            break;
+        case 'group_by':
+            // 分组聚合后列结构完全改变
+            var newCols = [];
+            if (config.group_columns) {
+                config.group_columns.forEach(function(c) {
+                    if (newCols.indexOf(c) === -1) newCols.push(c);
+                });
+            }
+            if (config.agg_config) {
+                config.agg_config.forEach(function(ac) {
+                    var newName = ac.new_name || (ac.column + '_' + ac.function);
+                    if (newCols.indexOf(newName) === -1) newCols.push(newName);
+                });
+            }
+            cols.splice(0, cols.length);
+            newCols.forEach(function(c) { cols.push(c); });
+            break;
+        case 'merge_files':
+            var f2 = DAG.uploadedFiles.find(function(f) { return f.filename === config.second_file; });
+            if (f2 && f2.columns) {
+                f2.columns.forEach(function(c) {
+                    if (cols.indexOf(c) === -1) cols.push(c);
+                });
+            }
+            break;
+        case 'regression':
+            var predCol = config.pred_column || (config.target_column + '_预测');
+            if (predCol && cols.indexOf(predCol) === -1) cols.push(predCol);
+            break;
+        case 'kmeans_cluster':
+            var labelCol = config.label_column || '聚类标签';
+            if (labelCol && cols.indexOf(labelCol) === -1) cols.push(labelCol);
+            break;
+        // modify_column, filter_rows, map_values 不改变列名/列数
+    }
 }
 
 // ===================================================================
